@@ -59,7 +59,10 @@ public final class Servidor {
         }, "zykro-" + nombre).start();
     }
 
-    /** Socket Unix en un archivo, abierto para todos (lo usa ZYKRO desde Linux con tu usuario). */
+    /**
+     * Socket Unix en un archivo (lo usa ZYKRO desde Linux con tu usuario). Los permisos del archivo lo
+     * dejan abierto, así que quién se conecta se comprueba en {@link #aceptar}.
+     */
     static LocalServerSocket escuchar(String ruta, int tipo) throws IOException {
         new File(ruta).delete();
         LocalSocket socket = new LocalSocket(tipo);
@@ -73,6 +76,27 @@ public final class Servidor {
             throw new IOException(e);
         }
         return new LocalServerSocket(socket.getFileDescriptor());
+    }
+
+    /**
+     * La siguiente conexión de ZYKRO: la del usuario de Linux que lo corre (el dueño de la carpeta de
+     * los sockets) o la de root. Las apps de Android y otros usuarios de la laptop se rechazan: con
+     * estos sockets verían la pantalla, oirían el sonido o tocarían por ti.
+     */
+    static LocalSocket aceptar(LocalServerSocket servidor, String ruta) throws IOException {
+        while (true) {
+            LocalSocket cliente = servidor.accept();
+            try {
+                int uid = cliente.getPeerCredentials().getUid();
+                if (uid == 0 || uid == Os.stat(new File(ruta).getParent()).st_uid) {
+                    return cliente;
+                }
+                Log.w(ETIQUETA, "conexión rechazada en " + ruta + " (usuario " + uid + ")");
+            } catch (IOException | ErrnoException e) {
+                Log.w(ETIQUETA, "no se pudo comprobar la conexión en " + ruta, e);
+            }
+            cerrar(cliente);
+        }
     }
 
     static void dormir(long ms) {

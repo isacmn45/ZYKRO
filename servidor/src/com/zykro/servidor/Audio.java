@@ -45,7 +45,7 @@ final class Audio {
     static void servir(String ruta) throws Exception {
         LocalServerSocket servidor = Servidor.escuchar(ruta, LocalSocket.SOCKET_STREAM);
         while (true) {
-            LocalSocket cliente = servidor.accept();
+            LocalSocket cliente = Servidor.aceptar(servidor, ruta);
             Sesion sesion = new Sesion(cliente);
             synchronized (Audio.class) {
                 if (actual != null) {

@@ -119,6 +119,10 @@ fn servir_primario() -> io::Result<()> {
     std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(0o666))?;
     for cliente in servidor.incoming() {
         let cliente = cliente?;
+        if !crate::microfono::viene_de(&cliente, crate::microfono::AUDIO_ANDROID) {
+            eprintln!("[audio] Salida primaria: conexión rechazada, no es el audio de Android");
+            continue;
+        }
         thread::Builder::new().name("zykro-audio-voz".into()).spawn(move || {
             if let Err(e) = recibir_primario(cliente) {
                 if !matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset

@@ -1,6 +1,7 @@
 //! Micrófono de la laptop hacia el Audio HAL de Android. Una conexión por entrada activa.
 //! ZMIC + frecuencia u32 + canales u32 (big-endian), respuesta OKAY y luego peticiones
 //! u32 de cantidad de bytes. Cada respuesta es PCM s16le. La captura termina al cerrar el socket.
+//! Solo se atiende al Audio HAL: ninguna app de Android ni otro usuario de la laptop puede grabar.
 
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -15,9 +16,18 @@ use libpulse_binding::sample::{Format, Spec};
 use libpulse_binding::stream::Direction;
 use libpulse_binding::time::MicroSeconds;
 use libpulse_simple_binding::Simple;
+use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 
 const SOCKET: &str = "/tmp/zykro-android/microfono.sock";
 const BLOQUE_MAXIMO: usize = 65536;
+/// Usuario `audioserver` de Android, con el que corre su Audio HAL. Docker no cambia los números de
+/// usuario, así que Linux ve el mismo.
+pub const AUDIO_ANDROID: u32 = 1041;
+
+/// Quien está del otro lado de `cliente` es el usuario `uid` (lo dice el kernel).
+pub fn viene_de(cliente: &UnixStream, uid: u32) -> bool {
+    getsockopt(cliente, PeerCredentials).is_ok_and(|c| c.uid() == uid)
+}
 
 struct Configuracion {
     habilitado: bool,
@@ -71,10 +81,15 @@ fn servir() -> io::Result<()> {
         Err(e) => return Err(e),
     }
     let servidor = UnixListener::bind(ruta)?;
-    // El HAL corre con el usuario de audio de Android, distinto del usuario de la laptop.
+    // El HAL corre con el usuario de audio de Android, distinto del usuario de la laptop: el socket
+    // queda abierto y se comprueba quién se conecta.
     std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(0o666))?;
     for cliente in servidor.incoming() {
         let cliente = Arc::new(cliente?);
+        if !viene_de(&cliente, AUDIO_ANDROID) {
+            eprintln!("[micrófono] Conexión rechazada: no es el audio de Android");
+            continue;
+        }
         cliente.set_read_timeout(Some(Duration::from_secs(1)))?;
         cliente.set_write_timeout(Some(Duration::from_millis(200)))?;
         let mut c = CONFIG.lock().unwrap();
@@ -128,5 +143,19 @@ fn sesion(cliente: &UnixStream, fuente: Option<&str>) -> io::Result<()> {
         bloque.resize(bytes, 0);
         grabadora.read(&mut bloque).map_err(|e| io::Error::other(format!("Se perdió el micrófono de la laptop: {e}")))?;
         cliente.write_all(&bloque)?;
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn solo_acepta_al_usuario_pedido() {
+        let (_uno, otro) = UnixStream::pair().unwrap();
+        use std::os::unix::fs::MetadataExt;
+        let yo = std::fs::metadata("/proc/self").unwrap().uid();
+        assert!(viene_de(&otro, yo));
+        assert!(!viene_de(&otro, yo + 1));
     }
 }

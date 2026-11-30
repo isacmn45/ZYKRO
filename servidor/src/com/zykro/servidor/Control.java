@@ -51,7 +51,7 @@ final class Control {
         inyectar = InputManager.class.getMethod("injectInputEvent", InputEvent.class, int.class);
         LocalServerSocket servidor = Servidor.escuchar(ruta, LocalSocket.SOCKET_STREAM);
         while (true) {
-            LocalSocket cliente = servidor.accept();
+            LocalSocket cliente = Servidor.aceptar(servidor, ruta);
             new Thread(() -> atender(cliente), "zykro-control-cliente").start();
         }
     }

@@ -64,7 +64,7 @@ final class Video {
     static void servir(String ruta) throws Exception {
         LocalServerSocket servidor = Servidor.escuchar(ruta, LocalSocket.SOCKET_SEQPACKET);
         while (true) {
-            LocalSocket cliente = servidor.accept();
+            LocalSocket cliente = Servidor.aceptar(servidor, ruta);
             Sesion sesion = new Sesion(cliente);
             synchronized (Video.class) {
                 if (actual != null) {
