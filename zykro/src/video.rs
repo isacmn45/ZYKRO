@@ -105,6 +105,10 @@ impl Cuadro {
         self.buffer.alto
     }
 
+    pub fn resolucion(&self) -> (u32, u32) {
+        (self.ancho() as u32, self.alto() as u32)
+    }
+
     /// Copia reducida a `ancho` píxeles de ancho (miniaturas del selector de apps).
     pub fn miniatura(&self, ancho: usize) -> ColorImage {
         match &self.copia {
@@ -174,12 +178,6 @@ impl MedidaRecepcion {
     }
 }
 
-/// Datos de la cabecera DMB2.
-pub struct Pantalla {
-    pub ancho: u32,
-    pub alto: u32,
-}
-
 fn be32(d: &[u8], i: usize) -> u32 {
     u32::from_be_bytes(d[i..i + 4].try_into().unwrap())
 }
@@ -213,13 +211,13 @@ pub fn conectar(ruta: &str) -> io::Result<UnixStream> {
 }
 
 /// Lee la cabecera (el servidor la manda al conectar, junto con el cuadro actual).
-pub fn leer_cabecera(socket: &mut UnixStream) -> io::Result<Pantalla> {
+pub fn leer_cabecera(socket: &mut UnixStream) -> io::Result<()> {
     let mut cab = [0u8; 21];
     socket.read_exact(&mut cab)?;
     if cab[0] != 0xFD || &cab[1..5] != b"DMB2" {
         return Err(io::Error::other(format!("el servidor no está en modo DMA-BUF ({:02x})", cab[0])));
     }
-    Ok(Pantalla { ancho: be32(&cab, 5), alto: be32(&cab, 9) })
+    Ok(())
 }
 
 /// Recibe cuadros hasta que se cierre la conexión. Llama a `nuevo` con cada cuadro.
@@ -231,6 +229,13 @@ pub fn recibir_cuadros(socket: UnixStream, destino: Compartido, mut nuevo: impl 
         let (n, mut fds) = recibir(&socket, &mut paquete)?;
         if n == 0 {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Android cerró el video"));
+        }
+        if &paquete[..n] == b"DMBC" {
+            buffers.clear();
+            let mut cola = destino.lock().unwrap();
+            cola.clear();
+            NUEVO.store(false, Ordering::Relaxed);
+            continue;
         }
         if n < 8 {
             continue;
@@ -274,5 +279,41 @@ pub fn recibir_cuadros(socket: UnixStream, destino: Compartido, mut nuevo: impl 
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use std::io::{IoSlice, Write};
+    use nix::sys::socket::{sendmsg, socketpair, ControlMessage};
+
+    #[test]
+    fn el_cambio_de_captura_descarta_cuadros_y_buffers_anteriores() {
+        let (emisor, receptor) = socketpair(AddressFamily::Unix, SockType::SeqPacket, None, SockFlag::SOCK_CLOEXEC).unwrap();
+        let emisor = UnixStream::from(emisor);
+        let buffer = File::open("/dev/zero").unwrap();
+        let registrar = |id: u32, ancho: u32, alto: u32| {
+            let mut registro = b"DMBR".to_vec();
+            for valor in [id, ancho, alto, ancho * 4, ancho * alto * 4, 1, ancho, alto] {
+                registro.extend(valor.to_be_bytes());
+            }
+            let fds = [buffer.as_raw_fd()];
+            sendmsg::<()>(emisor.as_raw_fd(), &[IoSlice::new(&registro)], &[ControlMessage::ScmRights(&fds)], MsgFlags::empty(), None).unwrap();
+        };
+        registrar(1, 8, 4);
+        registrar(2, 4, 8);
+        (&emisor).write_all(b"DMBX\0\0\0\x01\0\0\0\x01").unwrap();
+        (&emisor).write_all(b"DMBC").unwrap();
+        (&emisor).write_all(b"DMBX\0\0\0\x02\0\0\0\x02").unwrap();
+        registrar(3, 4, 8);
+        (&emisor).write_all(b"DMBX\0\0\0\x03\0\0\0\x03").unwrap();
+        drop(emisor);
+
+        let cola = Compartido::default();
+        let error = recibir_cuadros(UnixStream::from(receptor), cola.clone(), || {}).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        let resoluciones: Vec<_> = cola.lock().unwrap().iter().map(Cuadro::resolucion).collect();
+        assert_eq!(resoluciones, [(4, 8)]);
     }
 }

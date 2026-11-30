@@ -18,6 +18,7 @@ mod fondos;
 mod gamepad;
 mod mapeo;
 mod menu;
+mod microfono;
 mod panel;
 mod raton;
 mod recientes;
@@ -31,10 +32,12 @@ mod telefono;
 mod textura;
 mod video;
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -46,9 +49,10 @@ use egui_phosphor::regular as ic;
 
 use control::{Control, BAJAR, META_ALT, META_CTRL, META_SHIFT, MOVER, SOLTAR};
 use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalPosition;
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::WindowId;
+use winit::window::{CursorGrabMode, Window, WindowId};
 
 const NOMBRE: &str = "ZYKRO";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -62,6 +66,7 @@ const BORDE: f32 = 5.0; // zona en la orilla para cambiar el tamaño
 const BORDE_BARRA: f32 = 10.0;
 const BAJADA_BARRA: f32 = 40.0;
 const TAMANO_MINIMO: Vec2 = Vec2::new(480.0, 300.0);
+const TAMANO_MINIMO_VERTICAL: Vec2 = Vec2::new(320.0, 300.0);
 /// Tras cambiar el tamaño de la ventana, cuánto tiene que quedarse quieto antes de ajustarlo.
 const QUIETO: Duration = Duration::from_millis(200);
 /// Cuánto se puede estirar la imagen para llenar la zona sin dejar bordes negros (maximizada no
@@ -131,8 +136,15 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let bucle = EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
-    let app = eframe::create_native(NOMBRE, opciones, Box::new(|cc| Ok(Box::new(Zykro::new(cc)))), &bucle);
-    let mut ventana = Ventana { app, id: None, urgente: false };
+    let cursor_recentrado = Rc::new(Cell::new(None));
+    let cursor_app = cursor_recentrado.clone();
+    let app = eframe::create_native(
+        NOMBRE,
+        opciones,
+        Box::new(move |cc| Ok(Box::new(Zykro::new(cc, cursor_app)))),
+        &bucle,
+    );
+    let mut ventana = Ventana { app, id: None, urgente: false, cursor_recentrado };
     bucle.run_app(&mut ventana).map_err(eframe::Error::WinitEventLoop)
 }
 
@@ -147,6 +159,21 @@ struct Ventana<'a> {
     id: Option<WindowId>,
     /// Llegó una tecla o un clic desde el último cuadro: se dibuja ya, sin esperar a KWin.
     urgente: bool,
+    cursor_recentrado: Rc<Cell<Option<PhysicalPosition<f64>>>>,
+}
+
+impl Ventana<'_> {
+    fn entregar_cursor_recentrado(&mut self, bucle: &ActiveEventLoop) {
+        let Some(id) = self.id else { return };
+        if let Some(position) = self.cursor_recentrado.take() {
+            // KWin puede omitir el movimiento al centrar el cursor. egui-winit necesita
+            // la posición nueva para el próximo clic aunque el mouse no se mueva.
+            self.app.window_event(bucle, id, WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position,
+            });
+        }
+    }
 }
 
 /// Se puede dibujar ya: KWin tomó el último cuadro, o hay video nuevo y ya tomó el video anterior.
@@ -161,6 +188,7 @@ impl ApplicationHandler<eframe::UserEvent> for Ventana<'_> {
 
     fn window_event(&mut self, bucle: &ActiveEventLoop, id: WindowId, evento: WindowEvent) {
         self.id = Some(id);
+        self.entregar_cursor_recentrado(bucle);
         match &evento {
             WindowEvent::KeyboardInput { event, .. } if !event.repeat => self.urgente = true,
             WindowEvent::MouseInput { .. } => self.urgente = true,
@@ -181,6 +209,7 @@ impl ApplicationHandler<eframe::UserEvent> for Ventana<'_> {
             _ => {}
         }
         self.app.window_event(bucle, id, evento);
+        self.entregar_cursor_recentrado(bucle);
     }
 
     fn new_events(&mut self, bucle: &ActiveEventLoop, causa: StartCause) {
@@ -204,6 +233,7 @@ impl ApplicationHandler<eframe::UserEvent> for Ventana<'_> {
             self.app.window_event(bucle, id, WindowEvent::RedrawRequested);
         }
         self.app.about_to_wait(bucle);
+        self.entregar_cursor_recentrado(bucle);
         // Despertar a más tardar cuando venza la espera del aviso de Wayland.
         if let Some(limite) = ritmo::limite(video::NUEVO.load(Ordering::Relaxed)) {
             let flujo = match bucle.control_flow() {
@@ -292,8 +322,10 @@ struct Zykro {
     reiniciar_android: bool,
     /// El mapeo está convirtiendo teclas en toques en este momento.
     mapeo_activo: bool,
+    ventana: Weak<Window>,
     cursor_bloqueado: bool,
-    apuntando_antes: bool,
+    cursor_de_punteria: bool,
+    cursor_recentrado: Rc<Cell<Option<PhysicalPosition<f64>>>>,
     mods_previos: egui::Modifiers,
     revision_app: Instant,
     proporcion: Proporcion,
@@ -338,7 +370,7 @@ impl Proporcion {
 }
 
 impl Zykro {
-    fn new(cc: &eframe::CreationContext) -> Self {
+    fn new(cc: &eframe::CreationContext, cursor_recentrado: Rc<Cell<Option<PhysicalPosition<f64>>>>) -> Self {
         let mut fuentes = egui::FontDefinitions::default();
         egui_phosphor::add_to_fonts(&mut fuentes, egui_phosphor::Variant::Regular);
         cc.egui_ctx.set_fonts(fuentes);
@@ -350,6 +382,7 @@ impl Zykro {
         let restaurar = std::env::args().skip_while(|a| a != RESTAURAR).nth(1).map(PathBuf::from);
         cc.egui_ctx.set_zoom_factor(config.escala);
         audio::usar_salida(config.salida_sonido.clone());
+        microfono::configurar(config.microfono, config.entrada_sonido.clone());
         gamepad::ACTIVO.store(config.gamepad, Ordering::Relaxed);
         gamepad::VIBRACION.store(config.vibracion, Ordering::Relaxed);
         let estado: android::EstadoCompartido = Arc::new(Mutex::new(android::Estado {
@@ -363,6 +396,7 @@ impl Zykro {
         android::vigilar_texto(cc.egui_ctx.clone(), estado.clone());
         android::vigilar_peticiones(cc.egui_ctx.clone(), estado.clone());
         audio::iniciar();
+        microfono::iniciar();
         gamepad::iniciar();
         // En su propia línea: el candado del estado se suelta antes (aplicar_modo vuelve a tomarlo).
         let modo = estado.lock().unwrap().config.modo;
@@ -413,8 +447,10 @@ impl Zykro {
             reabrir: false,
             reiniciar_android: false,
             mapeo_activo: false,
+            ventana: cc.winit_window().map(Arc::downgrade).unwrap_or_default(),
             cursor_bloqueado: false,
-            apuntando_antes: false,
+            cursor_de_punteria: false,
+            cursor_recentrado,
             mods_previos: egui::Modifiers::NONE,
             revision_app: Instant::now() - Duration::from_secs(5),
             proporcion: Proporcion::default(),
@@ -443,6 +479,7 @@ impl Zykro {
         }
         ctx.set_zoom_factor(nueva.escala);
         audio::usar_salida(nueva.salida_sonido.clone());
+        microfono::configurar(nueva.microfono, nueva.entrada_sonido.clone());
         gamepad::ACTIVO.store(nueva.gamepad, Ordering::Relaxed);
         gamepad::VIBRACION.store(nueva.vibracion, Ordering::Relaxed);
         android::aplicar_preferencias(&nueva);
@@ -670,15 +707,16 @@ impl Zykro {
     /// (`por_ancho`) o el alto de `tam`, sin bajar del mínimo ni pasar de `maximo`.
     fn tamano_justo(&self, tam: Vec2, por_ancho: bool, maximo: Option<Vec2>) -> Vec2 {
         let (w, h) = self.dimensiones();
+        let minimo = if w < h { TAMANO_MINIMO_VERTICAL } else { TAMANO_MINIMO };
         let lateral = if self.lateral { ANCHO_LATERAL } else { 0.0 };
         let desde_alto = |alto: f32| Vec2::new(((alto - ALTO_TITULO) * w / h).round() + lateral, alto);
         let desde_ancho = |ancho: f32| Vec2::new(ancho, ((ancho - lateral) * h / w).round() + ALTO_TITULO);
         let mut t = if por_ancho { desde_ancho(tam.x) } else { desde_alto(tam.y) };
-        if t.y < TAMANO_MINIMO.y {
-            t = desde_alto(TAMANO_MINIMO.y);
+        if t.y < minimo.y {
+            t = desde_alto(minimo.y);
         }
-        if t.x < TAMANO_MINIMO.x {
-            t = desde_ancho(TAMANO_MINIMO.x);
+        if t.x < minimo.x {
+            t = desde_ancho(minimo.x);
         }
         if let Some(m) = maximo {
             if t.y > m.y {
@@ -703,6 +741,22 @@ impl Zykro {
         let tam = ctx.content_rect().size();
         let android = self.estado.lock().unwrap().pantalla.unwrap_or((1280, 720));
         let p = &mut self.proporcion;
+        let vertical = android.0 < android.1;
+        if vertical != (p.android.0 < p.android.1) {
+            let minimo = if vertical { TAMANO_MINIMO_VERTICAL } else { TAMANO_MINIMO };
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(minimo));
+            *p = Proporcion { visto: tam, android, ..Default::default() };
+            if !maximizada && !completa {
+                // Conservar el alto actual y ajustar el ancho al girar.
+                let justo = self.tamano_justo(tam, false, monitor);
+                if (justo - tam).length() >= 1.0 {
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(justo));
+                    self.proporcion.pedido = Some((justo, Instant::now() + Duration::from_millis(500)));
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                }
+            }
+            return;
+        }
         if p.arrastre.is_some() {
             // Lo ajusta el arrastre mismo.
             p.visto = tam;
@@ -843,6 +897,7 @@ impl Zykro {
                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
                     }
                     self.app_anterior = Some(app.clone());
+                    self.cursor_de_punteria = false;
                 }
                 self.motor().cambiar_app(&app, control.as_ref(), w, h);
                 // Miniatura de la app al frente para el selector de apps abiertas.
@@ -882,16 +937,7 @@ impl Zykro {
         self.mapeo_activo = activo;
 
         let bloquear = activo && motor.cursor_bloqueado();
-        if motor.apuntando != self.apuntando_antes {
-            self.apuntando_antes = motor.apuntando;
-            let tecla = motor.mapa.as_ref().map(|m| mapeo::etiqueta(&m.cambio)).unwrap_or_default();
-            let texto = if motor.apuntando {
-                format!("Puntería activada · {tecla} para soltar el cursor")
-            } else {
-                format!("Cursor libre · {tecla} para apuntar")
-            };
-            android::avisar(&self.estado, texto);
-        }
+        let punteria = activo && motor.punteria_bloquea_cursor();
         if activo {
             if let Some(c) = &control {
                 // Dónde está el cursor (para los controles MOBA, el borde y los scripts).
@@ -908,26 +954,49 @@ impl Zykro {
             }
         }
         drop(motor);
-        self.bloquear_cursor(ctx, bloquear);
+        self.bloquear_cursor(ctx, bloquear, punteria);
     }
 
     /// Bloquea el cursor (y manda el mouse directo a Android) o lo suelta.
-    fn bloquear_cursor(&mut self, ctx: &egui::Context, bloquear: bool) {
+    fn bloquear_cursor(&mut self, ctx: &egui::Context, bloquear: bool, punteria: bool) {
+        let era_punteria = std::mem::replace(&mut self.cursor_de_punteria, punteria);
         let directo = bloquear && self.raton_listo.load(Ordering::Relaxed);
         self.raton_directo.store(directo, Ordering::Relaxed);
         raton::DIRECTO.store(directo, Ordering::Relaxed);
         if bloquear != self.cursor_bloqueado {
             eprintln!("[ventana] {:.3} cursor {}", segundos(), if bloquear { "bloqueado" } else { "libre" });
-            let modo = if bloquear { egui::CursorGrab::Locked } else { egui::CursorGrab::None };
-            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(modo));
+            if let Some(ventana) = self.ventana.upgrade() {
+                if !bloquear && era_punteria && self.mapeo_activo
+                    && self.rect_imagen.is_positive() && self.rect_imagen.is_finite()
+                {
+                    let centro = self.rect_imagen.center() * ctx.pixels_per_point();
+                    let posicion = PhysicalPosition::new(f64::from(centro.x), f64::from(centro.y));
+                    match ventana.set_cursor_position(posicion) {
+                        Ok(()) => {
+                            // En Wayland la posición se confirma en la superficie antes de
+                            // destruir el bloqueo.
+                            ritmo::confirmar_superficie();
+                            self.cursor_recentrado.set(Some(posicion));
+                        }
+                        Err(error) => eprintln!("[ventana] No se pudo centrar el cursor: {error}"),
+                    }
+                }
+                let modo = if bloquear { CursorGrabMode::Locked } else { CursorGrabMode::None };
+                if let Err(error) = ventana.set_cursor_grab(modo) {
+                    eprintln!("[ventana] No se pudo cambiar el bloqueo del cursor: {error}");
+                }
+            }
             ctx.send_viewport_cmd(ViewportCommand::CursorVisible(!bloquear));
             self.cursor_bloqueado = bloquear;
         }
     }
 
     fn sincronizar_cursor(&mut self, ctx: &egui::Context) {
-        let bloquear = self.mapeo_activo && self.motor().cursor_bloqueado();
-        self.bloquear_cursor(ctx, bloquear);
+        let motor = self.motor();
+        let bloquear = self.mapeo_activo && motor.cursor_bloqueado();
+        let punteria = self.mapeo_activo && motor.punteria_bloquea_cursor();
+        drop(motor);
+        self.bloquear_cursor(ctx, bloquear, punteria);
     }
 
     fn panel_editor(&mut self, raiz: &mut egui::Ui) {
@@ -1029,6 +1098,23 @@ impl Zykro {
         }
         self.pantalla.mostrar(ctx, frame, &mut cuadro);
         let tiempos = (cuadro.recibido, cuadro.llegada);
+        let resolucion = cuadro.resolucion();
+        let anterior = self.cuadro.as_ref().map(video::Cuadro::resolucion);
+        if anterior != Some(resolucion) {
+            let control = {
+                let mut s = self.estado.lock().unwrap();
+                s.pantalla = Some(resolucion);
+                s.control.clone()
+            };
+            if let (Some((w, h)), Some(c)) = (anterior, control) {
+                self.motor().soltar_todo(&c, w as f32, h as f32);
+            }
+            // Los dedos y los arrastres empezados pertenecen al cuadro anterior.
+            self.tocando = None;
+            self.desde_borde = None;
+            self.rueda = rueda::Rueda::default();
+            self.rueda_acumulada = 0.0;
+        }
         self.cuadro = Some(cuadro);
         self.cuadros_seg += 1;
         Some(tiempos)
@@ -1081,18 +1167,19 @@ impl Zykro {
                     ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximizado));
                 }
 
+                let barra_ancha = ui.available_width() >= TAMANO_MINIMO.x;
                 ui.horizontal_centered(|ui| {
                     ui.add_space(8.0);
                     ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(20.0)));
                     ui.add_space(4.0);
                     ui.label(RichText::new(format!("{NOMBRE} {VERSION}")).color(TEXTO).size(12.5));
-                    if self.config().mostrar_fps {
+                    if barra_ancha && self.config().mostrar_fps {
                         ui.add_space(6.0);
                         ui.label(RichText::new(format!("{} FPS", self.fps)).color(TENUE).size(11.0));
                         // Refrescar el contador aunque Android no esté dibujando.
                         ctx.request_repaint_after(Duration::from_secs(1));
                     }
-                    if let Some((texto, color)) = self.temperatura() {
+                    if let Some((texto, color)) = self.temperatura().filter(|_| barra_ancha) {
                         ui.add_space(6.0);
                         ui.label(RichText::new(format!("{}  {texto}", ic::THERMOMETER_SIMPLE)).color(color.unwrap_or(TENUE)).size(11.0));
                         ctx.request_repaint_after(Duration::from_secs(2));
@@ -1183,10 +1270,9 @@ impl Zykro {
         let ctx = &ctx;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK)).show(raiz, |ui| {
             let area = ui.max_rect();
-            let (ancho, alto, carga, aviso) = {
+            let (ancho, alto, carga) = {
                 let s = self.estado.lock().unwrap();
                 let (w, h) = s.pantalla.unwrap_or((1280, 720));
-                let aviso = s.aviso.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_millis(2500)).map(|a| a.0.clone());
                 let carga = carga::Vista {
                     etapa: s.etapa,
                     desde: s.etapa_desde,
@@ -1195,14 +1281,15 @@ impl Zykro {
                     sobre_video: self.cuadro.is_some(),
                     logo: self.logo.id(),
                 };
-                (w as f32, h as f32, carga, aviso)
+                (w as f32, h as f32, carga)
             };
             // Si a la zona le falta poco para la proporción de Android (maximizada, la barra de
             // título y la lateral se comen un poco), la imagen se estira en vez de dejar bordes.
             // También mientras KWin cambia el tamaño (orillas de arriba o la izquierda), hasta que
             // la ventana se ajuste a su proporción: así se ve entera, sin bordes ni recortes.
             let desfase = (area.width() / area.height()) / (ancho / alto);
-            let rect = if (desfase - 1.0).abs() <= ESTIRAR_MAX || self.proporcion.ajustando() {
+            let misma_orientacion = (area.width() < area.height()) == (ancho < alto);
+            let rect = if (desfase - 1.0).abs() <= ESTIRAR_MAX || (misma_orientacion && self.proporcion.ajustando()) {
                 area
             } else {
                 let escala = (area.width() / ancho).min(area.height() / alto);
@@ -1248,17 +1335,6 @@ impl Zykro {
             if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
                 self.indicadores(ui, area);
             }
-            if let Some(texto) = aviso {
-                // Pegado a la esquina de abajo a la derecha, como la cajita de FPS en la otra.
-                let galeria = ui.painter().layout_no_wrap(texto, FontId::proportional(13.0), TEXTO);
-                let margen = Vec2::new(7.0, 3.0);
-                let tam = galeria.size() + margen * 2.0;
-                let caja = Rect::from_min_size(area.right_bottom() - tam, tam);
-                ui.painter().rect_filled(caja, egui::CornerRadius { nw: 6, ..Default::default() }, FONDO.gamma_multiply(0.92));
-                ui.painter().galley(caja.min + margen, galeria, TEXTO);
-                ctx.request_repaint_after(Duration::from_millis(200));
-            }
-
             if self.editor.abierto {
                 self.teclas_editor(ctx);
             } else if !self.ajustes.abierto
@@ -1271,7 +1347,23 @@ impl Zykro {
             {
                 self.entrada(ctx, rect, ancho, alto, en_borde);
             }
-            if let Some(recientes::Accion::Inicio) = self.recientes.mostrar(ctx, area, rect, self.pantalla.id()) {
+            let aviso_punteria = self.motor().tomar_aviso_punteria();
+            if let Some(texto) = aviso_punteria {
+                android::avisar(&self.estado, texto);
+            }
+            let aviso = self.estado.lock().unwrap().aviso.as_ref()
+                .filter(|(_, t)| t.elapsed() < Duration::from_millis(2500)).map(|a| a.0.clone());
+            if let Some(texto) = aviso {
+                // Pegado a la esquina de abajo a la derecha, como la cajita de FPS en la otra.
+                let galeria = ui.painter().layout_no_wrap(texto, FontId::proportional(13.0), TEXTO);
+                let margen = Vec2::new(7.0, 3.0);
+                let tam = galeria.size() + margen * 2.0;
+                let caja = Rect::from_min_size(area.right_bottom() - tam, tam);
+                ui.painter().rect_filled(caja, egui::CornerRadius { nw: 6, ..Default::default() }, FONDO.gamma_multiply(0.92));
+                ui.painter().galley(caja.min + margen, galeria, TEXTO);
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+            if let Some(recientes::Accion::Inicio) = self.recientes.mostrar(ctx, area, rect, self.pantalla.id(), self.cuadro.as_ref()) {
                 self.pulsar(3);
             }
             match self.panel.mostrar(ctx, area) {
@@ -1307,12 +1399,20 @@ impl Zykro {
         };
         let (eventos, puntero, mods) = ctx.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.modifiers));
         let pantalla_completa = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let escala = ctx.pixels_per_point();
         let activo = self.mapeo_activo;
         // Dos cambios de Ctrl pueden llegar en el mismo cuadro. El estado final sirve para
         // reconciliar el foco, después de procesar los cambios y los clics en su orden original.
-        for evento in eventos.into_iter().chain([Event::ModifiersChanged(mods)]) {
+        for mut evento in eventos.into_iter().chain([Event::ModifiersChanged(mods)]) {
             let bloqueado = self.cursor_bloqueado;
             let directo = self.raton_directo.load(Ordering::Relaxed);
+            // Un clic puede venir en el mismo cuadro que la tecla de suspensión, con la
+            // posición anterior al desbloqueo. Usa el centro hasta que winit reciba el movimiento.
+            let centro = self.cursor_recentrado.get().map(|p| egui::pos2(p.x as f32 / escala, p.y as f32 / escala));
+            if let (Some(centro), Event::PointerMoved(pos) | Event::PointerButton { pos, .. }) = (centro, &mut evento) {
+                *pos = centro;
+            }
+            let puntero = centro.or(puntero);
             match evento {
                 Event::ModifiersChanged(mods) => {
                     let mut cambios = cambios_modificadores(&mut self.mods_previos, mods).peekable();
@@ -1503,7 +1603,6 @@ impl eframe::App for Zykro {
             textura::quitar_vsync();
         }
         let tiempos = self.actualizar_textura(ctx, frame);
-        ritmo::enviar(tiempos);
         self.contar_fps();
 
         let pantalla_completa = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -1521,6 +1620,8 @@ impl eframe::App for Zykro {
         self.pantalla(ui, en_borde);
         // Si una tecla acaba de prender o apagar la puntería, el cursor cambia ya, no en el próximo cuadro.
         self.sincronizar_cursor(ctx);
+        // El aviso corresponde al cuadro pintado, después de los commits del cursor.
+        ritmo::enviar(tiempos);
         let salida = {
             let mut motor = self.motor.lock().unwrap();
             self.menu.mostrar(ctx, motor.mapa.as_mut())

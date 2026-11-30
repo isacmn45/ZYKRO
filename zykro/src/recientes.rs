@@ -5,7 +5,7 @@
 //! tarjetas de las apps de atrás usan la última imagen que vio de cada una.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,12 @@ impl Tarjeta {
     }
 }
 
+struct Salida {
+    desde: Instant,
+    /// Imagen fija de la tarjeta en vivo al soltarla.
+    miniatura: Option<TextureHandle>,
+}
+
 #[derive(Default)]
 pub struct Recientes {
     /// Hay algo en pantalla (también mientras la tarjeta vuelve a crecer al cerrar).
@@ -71,7 +77,9 @@ pub struct Recientes {
     eje: Option<Eje>,
     /// Cuánto se subió cada tarjeta (por tarea raíz) y las que se están yendo.
     subidas: HashMap<u32, f32>,
-    saliendo: HashMap<u32, Instant>,
+    saliendo: HashMap<u32, Salida>,
+    /// Resultado de preparar Inicio antes de cerrar la última tarea con un gesto.
+    regreso: Option<mpsc::Receiver<bool>>,
     /// Última imagen de cada app (por paquete) y si falta subirla a la GPU.
     miniaturas: HashMap<String, (ColorImage, bool)>,
     texturas: HashMap<String, TextureHandle>,
@@ -85,7 +93,7 @@ impl Recientes {
     /// El botón de recientes: abre, o vuelve a la app que estaba al frente.
     pub fn alternar(&mut self, ctx: &egui::Context) {
         if self.abierto {
-            if self.visible {
+            if self.visible && self.regreso.is_none() {
                 self.elegida = self.actual.clone();
                 self.visible = false;
             }
@@ -99,6 +107,7 @@ impl Recientes {
         self.eje = None;
         self.subidas.clear();
         self.saliendo.clear();
+        self.regreso = None;
         *self.lista.lock().unwrap() = None;
         let (lista, ctx) = (self.lista.clone(), ctx.clone());
         thread::spawn(move || {
@@ -136,8 +145,8 @@ impl Recientes {
     }
 
     /// Dibuja el selector sobre `area` (la zona del video); `imagen` es donde está la imagen de
-    /// Android y `video` su textura en vivo.
-    pub fn mostrar(&mut self, ctx: &egui::Context, area: Rect, imagen: Rect, video: Option<TextureId>) -> Option<Accion> {
+    /// Android, `video` su textura en vivo y `cuadro` los píxeles para fijar una tarjeta al cerrarla.
+    pub fn mostrar(&mut self, ctx: &egui::Context, area: Rect, imagen: Rect, video: Option<TextureId>, cuadro: Option<&Cuadro>) -> Option<Accion> {
         if !self.abierto {
             return None;
         }
@@ -147,18 +156,19 @@ impl Recientes {
             self.abierto = false;
             return None;
         }
-        let quieto = self.visible && t >= 1.0;
+        let quieto = self.visible && t >= 1.0 && self.regreso.is_none();
         let mut accion = None;
 
         // Las tarjetas que terminaron de salir se quitan de la lista.
         let ahora = Instant::now();
-        let fuera: Vec<u32> = self.saliendo.iter().filter(|(_, desde)| ahora - **desde >= SALIDA).map(|(r, _)| *r).collect();
+        let fuera: Vec<u32> = self.saliendo.iter().filter(|(_, salida)| ahora - salida.desde >= SALIDA).map(|(r, _)| *r).collect();
         if !fuera.is_empty() {
             if let Some(tareas) = self.lista.lock().unwrap().as_mut() {
                 tareas.retain(|t| !fuera.contains(&t.raiz));
             }
             fuera.iter().for_each(|r| {
                 self.saliendo.remove(r);
+                self.subidas.remove(r);
             });
         }
         if !self.saliendo.is_empty() {
@@ -167,11 +177,19 @@ impl Recientes {
 
         let tarjetas = self.tarjetas();
         let lista_lista = self.lista.lock().unwrap().is_some();
-        if quieto && lista_lista && tarjetas.is_empty() {
-            // Se cerró la última app: a la pantalla de inicio.
-            self.visible = false;
-            self.elegida = None;
-            accion = Some(Accion::Inicio);
+        if self.visible && t >= 1.0 && lista_lista && tarjetas.is_empty() {
+            match self.regreso.as_ref().map(mpsc::Receiver::try_recv) {
+                Some(Err(mpsc::TryRecvError::Empty)) => {}
+                resultado => {
+                    self.regreso = None;
+                    self.visible = false;
+                    self.elegida = None;
+                    if !matches!(resultado, Some(Ok(true))) {
+                        accion = Some(Accion::Inicio);
+                    }
+                    ctx.request_repaint();
+                }
+            }
         }
 
         let tam = imagen.size() * ESCALA;
@@ -203,7 +221,9 @@ impl Recientes {
             }
 
             if lista_lista && tarjetas.is_empty() {
-                p.text(area.center(), Align2::CENTER_CENTER, "No hay apps abiertas", FontId::proportional(15.0), TENUE.gamma_multiply(t));
+                if self.visible && self.regreso.is_none() {
+                    p.text(area.center(), Align2::CENTER_CENTER, "No hay apps abiertas", FontId::proportional(15.0), TENUE.gamma_multiply(t));
+                }
                 return;
             }
 
@@ -221,8 +241,9 @@ impl Recientes {
                 let mut dy = ctx.animate_value_with_time(Id::new(("recientes-y", clave)), subida, if arrastrando { 0.0 } else { 0.15 });
                 // Al soltarla sale hacia arriba acelerando, como en Android, y se desvanece.
                 let mut salida = 1.0;
-                if let Some(desde) = self.saliendo.get(&clave) {
-                    let avance = ((ahora - *desde).as_secs_f32() / SALIDA.as_secs_f32()).min(1.0);
+                let cerrando = self.saliendo.get(&clave);
+                if let Some(animacion) = cerrando {
+                    let avance = ((ahora - animacion.desde).as_secs_f32() / SALIDA.as_secs_f32()).min(1.0);
                     dy = subida - easing::quadratic_in(avance) * area.height();
                     salida = 1.0 - avance;
                 }
@@ -243,7 +264,8 @@ impl Recientes {
 
                 // La imagen en foco no se desvanece al abrir o cerrar el selector, solo al salir.
                 let tinte = Color32::WHITE.gamma_multiply(if es_foco { salida } else { opacidad });
-                match (tarjeta.vivo, video, self.texturas.get(&tarjeta.paquete)) {
+                let miniatura = cerrando.and_then(|animacion| animacion.miniatura.as_ref()).or_else(|| self.texturas.get(&tarjeta.paquete));
+                match (tarjeta.vivo && cerrando.is_none(), video, miniatura) {
                     (true, Some(id), _) => {
                         egui::Image::from_texture(egui::load::SizedTexture::new(id, rect.size()))
                             .corner_radius(redondeo)
@@ -288,9 +310,16 @@ impl Recientes {
                     let subida = self.subidas.remove(&clave).unwrap_or(0.0);
                     if self.eje == Some(Eje::Vertical) && subida < -tam.y * 0.25 {
                         if let Some(tarea) = &tarjeta.tarea {
+                            let miniatura = if tarjeta.vivo {
+                                self.actual = None;
+                                cuadro.map(|c| ctx.load_texture(format!("recientes-cierre-{clave}"), c.miniatura(ANCHO_MINIATURA), TextureOptions::LINEAR))
+                            } else {
+                                None
+                            };
                             self.subidas.insert(clave, subida);
-                            self.saliendo.insert(clave, Instant::now());
+                            self.saliendo.insert(clave, Salida { desde: Instant::now(), miniatura });
                             cerrar.push(tarea.clone());
+                            ctx.request_repaint();
                         }
                     }
                     self.eje = None;
@@ -314,7 +343,20 @@ impl Recientes {
         });
 
         if !cerrar.is_empty() {
-            thread::spawn(move || cerrar.iter().for_each(|t| android::cerrar_tarea(t.raiz)));
+            let ultimo_gesto = !al_inicio && tarjetas.iter().all(|t| self.saliendo.contains_key(&t.clave()));
+            let aviso = ultimo_gesto.then(|| {
+                let (envio, resultado) = mpsc::channel();
+                self.regreso = Some(resultado);
+                (envio, ctx.clone())
+            });
+            thread::spawn(move || {
+                let inicio_listo = aviso.is_some() && android::ir_al_inicio_sin_animacion();
+                cerrar.iter().for_each(|t| android::cerrar_tarea(t.raiz));
+                if let Some((envio, ctx)) = aviso {
+                    let _ = envio.send(inicio_listo);
+                    ctx.request_repaint();
+                }
+            });
         }
         if let Some(paquete) = abrir {
             // La tarjeta crece hasta la pantalla completa mientras Android trae la app al frente.
@@ -356,6 +398,66 @@ impl Recientes {
 
 fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
     Rect::from_min_max(a.min + (b.min - a.min) * t, a.max + (b.max - a.max) * t)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn la_tarjeta_que_sale_muestra_la_imagen_fija() {
+        let ctx = egui::Context::default();
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0));
+        let crear = |nombre| ctx.load_texture(nombre, ColorImage::filled([2, 2], Color32::WHITE), TextureOptions::LINEAR);
+        let video = crear("video");
+        let miniatura = crear("imagen fija");
+        let id_fijo = miniatura.id();
+        let paquete = "com.android.settings".to_string();
+        let mut recientes = Recientes { abierto: true, visible: true, actual: Some(paquete.clone()), ..Default::default() };
+        *recientes.lista.lock().unwrap() = Some(vec![Tarea { raiz: 7, paquete }]);
+
+        let texturas_dibujadas = |recientes: &mut Recientes| {
+            let mut salida = ctx.run_ui(egui::RawInput::default(), |_| {
+                recientes.mostrar(&ctx, area, area, Some(video.id()), None);
+            });
+            let figuras = std::mem::take(&mut salida.shapes);
+            let texturas = ctx.tessellate(figuras, salida.pixels_per_point).into_iter().filter_map(|p| match p.primitive {
+                egui::epaint::Primitive::Mesh(malla) => Some(malla.texture_id),
+                _ => None,
+            }).collect::<Vec<_>>();
+            salida.drop_without_applying_deltas();
+            texturas
+        };
+        texturas_dibujadas(&mut recientes);
+        assert!(texturas_dibujadas(&mut recientes).contains(&video.id()));
+        recientes.saliendo.insert(7, Salida { desde: Instant::now(), miniatura: Some(miniatura) });
+        let dibujadas = texturas_dibujadas(&mut recientes);
+        assert!(dibujadas.contains(&id_fijo));
+        assert!(!dibujadas.contains(&video.id()));
+    }
+
+    #[test]
+    fn la_ultima_tarjeta_espera_a_inicio_y_no_lo_abre_dos_veces() {
+        let ctx = egui::Context::default();
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0));
+        let (envio, regreso) = mpsc::channel();
+        let mut recientes = Recientes { abierto: true, visible: true, regreso: Some(regreso), ..Default::default() };
+        *recientes.lista.lock().unwrap() = Some(Vec::new());
+        let mut accion = None;
+
+        ctx.run_ui(egui::RawInput::default(), |_| {
+            accion = recientes.mostrar(&ctx, area, area, None, None);
+        }).drop_without_applying_deltas();
+        assert!(recientes.visible);
+        assert!(accion.is_none());
+
+        envio.send(true).unwrap();
+        ctx.run_ui(egui::RawInput::default(), |_| {
+            accion = recientes.mostrar(&ctx, area, area, None, None);
+        }).drop_without_applying_deltas();
+        assert!(!recientes.visible);
+        assert!(accion.is_none());
+    }
 }
 
 /// Nombre para mostrar. Android no da las etiquetas de las apps por la terminal, así que se usa una

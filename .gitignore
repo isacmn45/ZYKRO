@@ -1,4 +1,6 @@
 *.so
+!/microfono/audio.primary.zykro.so
+!/microfono/audio.primary.zykro32.so
 /teclado-fisico
 houdini/libhoudini*
 __pycache__/

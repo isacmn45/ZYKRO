@@ -85,6 +85,10 @@ impl Menu {
                     Some(Mapa { raton: Some(r), .. }) => {
                         ui.label(RichText::new("SENSIBILIDAD DE LA PUNTERÍA").size(10.5).strong().color(TENUE));
                         self.cambiado |= crate::editor::sensibilidad(ui, r);
+                        self.cambiado |= ui.horizontal(|ui| {
+                            ui.add_sized(Vec2::new(86.0, 20.0), egui::Label::new(RichText::new("Estabilidad al subir").color(TEXTO)));
+                            crate::editor::estabilidad_al_subir(ui, r)
+                        }).inner;
                     }
                     Some(_) => {
                         ui.label(RichText::new("Este juego no tiene control de puntería.").color(TENUE));

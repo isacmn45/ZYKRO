@@ -34,8 +34,17 @@ final class Control {
 
     private static Object entrada;
     private static Method inyectar;
+    private static volatile Pantalla pantalla;
 
     private Control() {}
+
+    static void cambiarPantalla(Pantalla nueva) {
+        pantalla = nueva;
+    }
+
+    private static boolean coincide(Pantalla actual, int ancho, int alto) {
+        return actual != null && ancho == actual.ancho && alto == actual.alto;
+    }
 
     static void servir(String ruta) throws Exception {
         entrada = InputManager.class.getMethod("getInstance").invoke(null);
@@ -126,13 +135,15 @@ final class Control {
     }
 
     private static void scroll(int x, int y, int ancho, int alto, float horizontal, float vertical) {
-        float[] p = escalar(x, y, ancho, alto);
+        if (!coincide(pantalla, ancho, alto)) {
+            return;
+        }
         MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
         props[0].id = 0;
         props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
         MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
-        coords[0].x = p[0];
-        coords[0].y = p[1];
+        coords[0].x = x;
+        coords[0].y = y;
         coords[0].setAxisValue(MotionEvent.AXIS_HSCROLL, horizontal);
         coords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vertical);
         long ahora = SystemClock.uptimeMillis();
@@ -142,27 +153,6 @@ final class Control {
         e.recycle();
     }
 
-    private static volatile Pantalla pantalla;
-    private static long medida;
-
-    /** Pasa un punto de la pantalla de ZYKRO (ancho × alto) a la de Android. */
-    static float[] escalar(int x, int y, int ancho, int alto) {
-        long ahora = SystemClock.uptimeMillis();
-        if (pantalla == null || ahora - medida > 2000) {
-            try {
-                pantalla = Pantalla.actual();
-            } catch (Exception e) {
-                // se usa la anterior
-            }
-            medida = ahora;
-        }
-        Pantalla p = pantalla;
-        if (p == null || ancho <= 0 || alto <= 0) {
-            return new float[] {x, y};
-        }
-        return new float[] {x * (float) p.ancho / ancho, y * (float) p.alto / alto};
-    }
-
     /** Los dedos que están tocando, para armar los toques con varios dedos a la vez. */
     private static final class Dedos {
         private final long[] ids = new long[MAX_DEDOS];
@@ -170,6 +160,7 @@ final class Control {
         private final MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[MAX_DEDOS];
         private int cuantos;
         private long abajo;
+        private Pantalla pantallaAnterior;
 
         Dedos() {
             for (int i = 0; i < MAX_DEDOS; i++) {
@@ -203,6 +194,18 @@ final class Control {
         }
 
         void toque(int accion, long dedo, int x, int y, int ancho, int alto, float presion) {
+            Pantalla actual = pantalla;
+            if (actual != pantallaAnterior) {
+                if (cuantos > 0) {
+                    enviar(MotionEvent.ACTION_CANCEL, SystemClock.uptimeMillis());
+                    cuantos = 0;
+                }
+                pantallaAnterior = actual;
+            }
+            // Entre el cambio en Android y el primer cuadro nuevo, pueden quedar toques en vuelo.
+            if (!coincide(actual, ancho, alto)) {
+                return;
+            }
             int i = buscar(dedo);
             long ahora = SystemClock.uptimeMillis();
             int evento;
@@ -230,9 +233,8 @@ final class Control {
             } else {
                 evento = MotionEvent.ACTION_MOVE;
             }
-            float[] p = escalar(x, y, ancho, alto);
-            coords[i].x = p[0];
-            coords[i].y = p[1];
+            coords[i].x = x;
+            coords[i].y = y;
             coords[i].pressure = accion == MotionEvent.ACTION_UP ? 0f : Math.max(presion, 0.01f);
             enviar(evento, ahora);
             if (accion == MotionEvent.ACTION_UP) {

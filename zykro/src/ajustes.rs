@@ -1,5 +1,5 @@
 //! Ventana de configuración con las secciones de la de BlueStacks 5: pestañas a la izquierda y botones
-//! abajo. Lo que no tiene cómo funcionar en ZYKRO no está (cámara y micrófono: este Android no los
+//! abajo. Lo que no tiene cómo funcionar en ZYKRO no está (cámara: este Android no la
 //! tiene; memoria: Android comparte la de la laptop; anuncios, Discord o la tienda al iniciar: no
 //! aplican), y lo que ya está en otro lado no se repite: idioma, letra, animaciones, mostrar dónde se
 //! toca y liberar espacio son ajustes de Android, en su panel (botón «Ajustes» del panel de
@@ -127,6 +127,7 @@ pub struct Ajustes {
     abi: String,
     texturas: HashMap<String, TextureHandle>,
     salidas: Vec<(String, String)>,
+    entradas: Vec<(String, String)>,
     gpus: Vec<(String, String)>,
     trabajo: Arc<Mutex<Trabajo>>,
     /// La búsqueda de actualizaciones (Acerca de), aparte de lo de Datos del usuario.
@@ -154,6 +155,7 @@ impl Ajustes {
             abi: String::new(),
             texturas: HashMap::new(),
             salidas: Vec::new(),
+            entradas: Vec::new(),
             gpus: Vec::new(),
             trabajo: Arc::default(),
             actualizacion: Arc::default(),
@@ -173,6 +175,7 @@ impl Ajustes {
         self.orientacion = RESOLUCIONES.iter().find(|r| r.1 == a.ancho && r.2 == a.alto).map_or(Orientacion::Personalizada, |r| r.0);
         self.dpi_propio = !DPIS.iter().any(|d| d.0 == a.dpi);
         self.salidas = crate::audio::salidas();
+        self.entradas = crate::microfono::entradas();
         self.gpus = rendimiento::gpus();
         let leido = self.leido.clone();
         thread::spawn(move || *leido.lock().unwrap() = Some(leer()));
@@ -499,6 +502,22 @@ impl Ajustes {
             });
         });
         nota(ui, "Por dónde suena Android: «La del sistema» sigue a la que elijas en la laptop (por ejemplo, unos audífonos al conectarlos).");
+        ui.add_space(12.0);
+        ui.checkbox(&mut self.borrador.microfono, "Usar el micrófono en Android");
+        ui.add_enabled_ui(self.borrador.microfono, |ui| {
+            fila(ui, "Micrófono", |ui| {
+                let actual = self.borrador.entrada_sonido.as_ref().map_or("El del sistema".to_string(), |s| {
+                    self.entradas.iter().find(|(n, _)| n == s).map_or(s.clone(), |(_, d)| d.clone())
+                });
+                egui::ComboBox::from_id_salt("microfono").selected_text(actual).width(320.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.borrador.entrada_sonido, None, "El del sistema");
+                    for (nombre, descripcion) in &self.entradas {
+                        ui.selectable_value(&mut self.borrador.entrada_sonido, Some(nombre.clone()), descripcion);
+                    }
+                });
+            });
+        });
+        nota(ui, "Android usa esta entrada cuando una app con permiso de micrófono empieza a grabar.");
     }
 
     fn gamepad(&mut self, ui: &mut egui::Ui) {

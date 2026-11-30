@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El marco de Android también tiene variantes para idiomas de derecha a izquierda. -->
+<resources>
+    <item type="anim" name="task_open_enter">@anim/zykro_abrir_tarea</item>
+    <item type="anim" name="task_open_exit">@anim/zykro_cerrar_tarea</item>
+    <item type="anim" name="task_close_enter">@anim/zykro_fondo_quieto</item>
+    <item type="anim" name="task_close_exit">@anim/zykro_cerrar_tarea</item>
+</resources>

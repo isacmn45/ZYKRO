@@ -26,11 +26,12 @@ bajar gapps13.zip https://github.com/MindTheGapps/13.0.0-x86_64/releases/downloa
 
 cp ../servidor/zykro-servidor.jar ../superposiciones/configuracion.apk ../superposiciones/sistema.apk \
     ../superposiciones/marco.apk .
+cp ../microfono/audio.primary.zykro.so ../microfono/audio.primary.zykro32.so .
 # Sin buildx, Docker avisa que su constructor viejo está obsoleto (funciona igual): solo se
 # muestran los errores.
 if ! salida=$(zykro_docker build -q -t "$IMAGEN" . 2>&1); then
     echo "$salida" | grep -v -E "DEPRECATED|legacy builder|buildx|^ *$"
     exit 1
 fi
-rm -f zykro-servidor.jar configuracion.apk sistema.apk marco.apk
+rm -f zykro-servidor.jar configuracion.apk sistema.apk marco.apk audio.primary.zykro.so audio.primary.zykro32.so
 echo "Imagen lista: $IMAGEN"

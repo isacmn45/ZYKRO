@@ -25,6 +25,9 @@ pub struct Config {
     pub pantalla_completa: Vec<String>,
     /// Salida de sonido de PipeWire o PulseAudio; `None` = la del sistema.
     pub salida_sonido: Option<String>,
+    /// Entrada de PipeWire o PulseAudio para Android. None sigue al micrófono del sistema.
+    pub entrada_sonido: Option<String>,
+    pub microfono: bool,
     /// El sonido de Android al tocar la pantalla.
     pub sonido_toques: bool,
     /// Esc sale de la pantalla completa y suelta el mouse (si no, llega a Android como Atrás).
@@ -84,6 +87,8 @@ impl Default for Config {
             cursor_zykro: false,
             pantalla_completa: Vec::new(),
             salida_sonido: None,
+            entrada_sonido: None,
+            microfono: true,
             sonido_toques: false,
             esc_sale: false,
             notificaciones_escritorio: true,

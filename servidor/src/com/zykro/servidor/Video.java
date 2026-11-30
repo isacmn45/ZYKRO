@@ -2,6 +2,7 @@ package com.zykro.servidor;
 
 import android.graphics.PixelFormat;
 import android.hardware.HardwareBuffer;
+import android.hardware.display.DisplayManager.DisplayListener;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.LocalServerSocket;
@@ -17,6 +18,7 @@ import android.hardware.SyncFence;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
+import android.view.Display;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,6 +39,7 @@ import java.util.HashMap;
  * Buffer nuevo: "DMBR" id ancho alto stride tamaño formato ancho alto
  *               modificador(u64) 0, con el fd del dma-buf             (45 bytes)
  * Mostrar:      "DMBX" id número-de-cuadro                             (12 bytes)
+ * Cambio de captura: "DMBC", descartar registros anteriores            (4 bytes)
  * </pre>
  *
  * Un buffer se vuelve a usar unos cuadros después (se retienen los últimos {@link #RETENIDAS}), así
@@ -78,18 +81,19 @@ final class Video {
         }
     }
 
-    private static final class Sesion implements ImageReader.OnImageAvailableListener {
+    private static final class Sesion implements ImageReader.OnImageAvailableListener, DisplayListener {
         private final LocalSocket cliente;
         private final OutputStream salida;
         private final HandlerThread hilo = new HandlerThread("zykro-cuadros", Process.THREAD_PRIORITY_DISPLAY);
         private Handler handler;
         private ImageReader lector;
         private IBinder copia;
+        private Pantalla pantalla;
         private final ArrayDeque<Image> retenidas = new ArrayDeque<>();
         /** Id del buffer de Android -> el número que se le dio a ZYKRO. */
         private final HashMap<Long, Integer> registrados = new HashMap<>();
+        private int siguienteBuffer;
         private int cuadros;
-        private boolean liberada;
         private volatile boolean terminada;
 
         Sesion(LocalSocket cliente) throws IOException {
@@ -97,22 +101,68 @@ final class Video {
             salida = cliente.getOutputStream();
         }
 
-        void iniciar() throws Exception {
-            Pantalla p = Pantalla.actual();
+        void iniciar() {
             hilo.start();
             handler = new Handler(hilo.getLooper());
+            handler.post(() -> {
+                if (terminada) {
+                    return;
+                }
+                try {
+                    Pantalla.vigilar(this, handler);
+                    Pantalla p = Pantalla.actual();
+                    ByteBuffer cabecera = ByteBuffer.allocate(21);
+                    cabecera.put((byte) 0xFD).put("DMB2".getBytes(StandardCharsets.US_ASCII))
+                        .putInt(p.ancho).putInt(p.alto).putInt(1).putInt(0);
+                    salida.write(cabecera.array());
+                    capturar(p);
+                } catch (Exception e) {
+                    Log.e(Servidor.ETIQUETA, "video: no se pudo iniciar la captura", e);
+                    terminar();
+                }
+            });
+            new Thread(this::esperarCierre, "zykro-video-cierre").start();
+        }
+
+        private void capturar(Pantalla p) throws Exception {
             // Buffers que la CPU también puede leer: así son lineales y ZYKRO puede leerlos (capturas).
             lector = Build.VERSION.SDK_INT >= 29
                 ? ImageReader.newInstance(p.ancho, p.alto, PixelFormat.RGBA_8888, IMAGENES,
                     HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
                 : ImageReader.newInstance(p.ancho, p.alto, PixelFormat.RGBA_8888, IMAGENES);
             lector.setOnImageAvailableListener(this, handler);
-            ByteBuffer cabecera = ByteBuffer.allocate(21);
-            cabecera.put((byte) 0xFD).put("DMB2".getBytes(StandardCharsets.US_ASCII)).putInt(p.ancho).putInt(p.alto).putInt(1).putInt(0);
-            salida.write(cabecera.array());
             copia = p.copiar(lector.getSurface());
-            new Thread(this::esperarCierre, "zykro-video-cierre").start();
-            Log.i(Servidor.ETIQUETA, "video: cliente conectado, " + p.ancho + "x" + p.alto);
+            pantalla = p;
+            synchronized (Video.class) {
+                if (actual == this && !terminada) {
+                    Control.cambiarPantalla(p);
+                }
+            }
+            Log.i(Servidor.ETIQUETA, "video: captura " + p.ancho + "x" + p.alto + ", rotación " + p.rotacion);
+        }
+
+        @Override
+        public void onDisplayAdded(int id) {}
+
+        @Override
+        public void onDisplayRemoved(int id) {}
+
+        @Override
+        public void onDisplayChanged(int id) {
+            if (id != Display.DEFAULT_DISPLAY || terminada) {
+                return;
+            }
+            try {
+                Pantalla p = Pantalla.actual();
+                if (!p.mismaGeometria(pantalla)) {
+                    cerrarCaptura();
+                    salida.write("DMBC".getBytes(StandardCharsets.US_ASCII));
+                    capturar(p);
+                }
+            } catch (Exception e) {
+                Log.e(Servidor.ETIQUETA, "video: no se pudo cambiar la captura", e);
+                terminar();
+            }
         }
 
         /** ZYKRO nunca escribe aquí: leer solo sirve para notar que cerró. */
@@ -129,7 +179,7 @@ final class Video {
             terminar();
         }
 
-        void terminar() {
+        synchronized void terminar() {
             if (terminada) {
                 return;
             }
@@ -148,12 +198,21 @@ final class Video {
         }
 
         private void liberar() {
-            if (liberada) {
-                return;
+            try {
+                Pantalla.dejarDeVigilar(this);
+            } catch (Exception e) {
+                Log.w(Servidor.ETIQUETA, "video: no se pudo quitar el observador de pantalla", e);
             }
-            liberada = true;
+            cerrarCaptura();
+            Servidor.cerrar(cliente);
+            hilo.quitSafely();
+            Log.i(Servidor.ETIQUETA, "video: cliente desconectado");
+        }
+
+        private void cerrarCaptura() {
             if (copia != null) {
                 Pantalla.destruir(copia);
+                copia = null;
             }
             for (Image imagen : retenidas) {
                 imagen.close();
@@ -161,15 +220,14 @@ final class Video {
             retenidas.clear();
             if (lector != null) {
                 lector.close();
+                lector = null;
             }
-            Servidor.cerrar(cliente);
-            hilo.quitSafely();
-            Log.i(Servidor.ETIQUETA, "video: cliente desconectado");
+            registrados.clear();
         }
 
         @Override
         public void onImageAvailable(ImageReader r) {
-            if (terminada) {
+            if (terminada || r != lector) {
                 return;
             }
             Image imagen;
@@ -274,7 +332,7 @@ final class Video {
 
                 p.setDataPosition(inicio);
                 Descripcion d = Descripcion.leer(p, largo, nfds, tipo == GB01 ? 13 : 11);
-                int id = registrados.size() + 1;
+                int id = ++siguienteBuffer;
                 try {
                     ByteBuffer m = ByteBuffer.allocate(45);
                     m.put("DMBR".getBytes(StandardCharsets.US_ASCII)).putInt(id).putInt(d.ancho).putInt(d.alto).putInt(d.stride)

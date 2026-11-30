@@ -29,3 +29,9 @@ COPY zykro-houdini.sh /system/etc/zykro-houdini.sh
 COPY configuracion.apk /system/product/overlay/ZykroConfiguracion.apk
 COPY sistema.apk /system/product/overlay/ZykroSistema.apk
 COPY marco.apk /system/product/overlay/ZykroMarco.apk
+# El módulo original conserva la temporización. El puente conecta el micrófono y
+# la salida que Android usa durante las conversaciones con la laptop.
+COPY --from=redroid/redroid:13.0.0-latest /vendor/lib64/hw/audio.primary.default.so /vendor/lib64/hw/audio.primary.silencio.so
+COPY audio.primary.zykro.so /vendor/lib64/hw/audio.primary.default.so
+COPY --from=redroid/redroid:13.0.0-latest /vendor/lib/hw/audio.primary.default.so /vendor/lib/hw/audio.primary.silencio.so
+COPY audio.primary.zykro32.so /vendor/lib/hw/audio.primary.default.so

@@ -99,6 +99,9 @@ pub struct Raton {
     /// Aceleración del mouse: cuanto más rápido lo mueves, más gira la cámara (ver `acelerar`).
     #[serde(rename = "mouseAcceleration", default)]
     pub aceleracion: bool,
+    /// Reducción máxima de sensibilidad horizontal al levantar la mira disparando, en %.
+    #[serde(rename = "upwardAimHorizontalReduction", default = "reduccion_al_subir")]
+    pub reduccion_al_subir: u8,
     /// «Mostrar teclas en pantalla» de este control (`ShowOnOverlay` de BlueStacks).
     #[serde(rename = "showOnOverlay", default = "si")]
     pub mostrar: bool,
@@ -126,6 +129,10 @@ fn limite() -> f32 {
     350.0
 }
 
+fn reduccion_al_subir() -> u8 {
+    50
+}
+
 impl Raton {
     pub fn nuevo(inicio: Punto) -> Raton {
         let mut extra = Map::new();
@@ -145,6 +152,7 @@ impl Raton {
             limite_aba: 350.0,
             mira: Mira::default(),
             aceleracion: false,
+            reduccion_al_subir: reduccion_al_subir(),
             mostrar: true,
             mirada_tecla: None,
             mirada_pos: None,
@@ -1254,6 +1262,31 @@ impl Apunte {
     }
 }
 
+struct Disparo {
+    punto: Vec2,
+    ultimo_ascenso: Option<Instant>,
+}
+
+impl Disparo {
+    /// La reducción se desvanece hasta una diagonal de 45°. Un reporte de una sola cuenta lateral
+    /// inmediatamente después de subir también puede ser parte del mismo arrastre.
+    fn factor_horizontal(&mut self, delta: Vec2, intensidad: f64, ahora: Instant) -> f64 {
+        let subida = -delta.y;
+        let lateral = delta.x.abs();
+        if subida > lateral {
+            self.ultimo_ascenso = Some(ahora);
+            return 1.0 - intensidad * (1.0 - f64::from(lateral / subida));
+        }
+        if subida == 0.0 && lateral <= 1.0
+            && self.ultimo_ascenso.is_some_and(|ascenso| ahora - ascenso <= Duration::from_millis(8))
+        {
+            return 1.0 - intensidad;
+        }
+        self.ultimo_ascenso = None;
+        1.0
+    }
+}
+
 /// La cámara de BlueStacks (ver `Motor::mover`).
 struct Camara {
     curva: bool,
@@ -1420,12 +1453,13 @@ pub struct Motor {
     pub mapa: Option<Mapa>,
     pub paquete: String,
     /// Modo puntería: el mouse mueve la cámara con el cursor bloqueado.
-    pub apuntando: bool,
+    apuntando: bool,
+    aviso_punteria: Option<String>,
     pausa: bool,
     presionadas: HashMap<String, bool>,
     apunte: Option<Apunte>,
-    /// Posición del dedo en el botón de disparo mientras el clic izquierdo está presionado.
-    disparo: Option<Vec2>,
+    /// Dedo en el botón de disparo mientras se mantiene presionado.
+    disparo: Option<Disparo>,
     activos: HashMap<u64, (i32, i32)>,
     pendientes: Vec<Pendiente>,
     /// Canal de control y tamaño de pantalla, para el hilo que lee el mouse directo.
@@ -1461,6 +1495,7 @@ impl Motor {
             mapa: None,
             paquete: String::new(),
             apuntando: false,
+            aviso_punteria: None,
             pausa: false,
             presionadas: HashMap::new(),
             apunte: None,
@@ -1516,12 +1551,17 @@ impl Motor {
         self.paquete = paquete.to_string();
         self.mapa = Mapa::cargar(paquete);
         self.apuntando = false;
+        self.aviso_punteria = None;
     }
 
     /// El cursor tiene que estar bloqueado: puntería activa y sin pausa, o mirada libre con el mouse.
     pub fn cursor_bloqueado(&self) -> bool {
         let mirando = self.mirada.as_ref().is_some_and(|m| !self.mirada_con_teclado(m));
-        mirando || (self.apuntando && !self.pausa && self.mapa.as_ref().is_some_and(|m| m.raton.is_some()))
+        mirando || self.punteria_bloquea_cursor()
+    }
+
+    pub fn punteria_bloquea_cursor(&self) -> bool {
+        self.apuntando && !self.pausa && self.mapa.as_ref().is_some_and(|m| m.raton.is_some())
     }
 
     fn mirada_con_teclado(&self, m: &Mirada) -> bool {
@@ -1599,6 +1639,10 @@ impl Motor {
 
     /// Procesa una tecla (o botón del mouse). Devuelve `true` si está mapeada.
     pub fn tecla(&mut self, nombre: &str, presionada: bool, repeticion: bool, ctl: &Control, w: f32, h: f32) -> bool {
+        self.tecla_mapeada(nombre, nombre, presionada, repeticion, ctl, w, h)
+    }
+
+    fn tecla_mapeada(&mut self, nombre: &str, origen: &str, presionada: bool, repeticion: bool, ctl: &Control, w: f32, h: f32) -> bool {
         let Some(mapa) = self.mapa.clone() else { return false };
         if repeticion {
             return self.presionadas.contains_key(nombre) || nombre == mapa.cambio;
@@ -1614,7 +1658,7 @@ impl Motor {
 
         if nombre == mapa.cambio && mapa.raton.is_some() {
             if presionada {
-                self.alternar_punteria(ctl, w, h);
+                self.alternar_punteria(Some(origen), ctl, w, h);
             }
             return true;
         }
@@ -1658,7 +1702,7 @@ impl Motor {
                             self.programar(t + Duration::from_millis(40), SOLTAR, dedo(i, 0), x, y);
                         }
                         if c.cambia_modo {
-                            self.alternar_punteria(ctl, w, h);
+                            self.alternar_punteria(Some(origen), ctl, w, h);
                         }
                     } else if !*doble {
                         self.tocar(ctl, SOLTAR, dedo(i, 0), x, y, w, h);
@@ -1879,9 +1923,9 @@ impl Motor {
             // el mouse mientras disparas levanta la mira).
             let pos = Vec2::new(p.x * w, p.y * h);
             self.tocar(ctl, BAJAR, ID_DISPARO, pos.x as i32, pos.y as i32, w, h);
-            self.disparo = Some(pos);
+            self.disparo = Some(Disparo { punto: pos, ultimo_ascenso: None });
         } else if !presionado {
-            if let Some(pos) = self.disparo.take() {
+            if let Some(Disparo { punto: pos, .. }) = self.disparo.take() {
                 self.tocar(ctl, SOLTAR, ID_DISPARO, pos.x as i32, pos.y as i32, w, h);
             }
         }
@@ -1943,14 +1987,14 @@ impl Motor {
         lista
     }
 
-    fn hacer(&mut self, destino: Destino, presionado: bool, ctl: &Control, w: f32, h: f32) {
+    fn hacer(&mut self, destino: Destino, combinacion: &str, presionado: bool, ctl: &Control, w: f32, h: f32) {
         match destino {
             Destino::Tecla(tecla) => {
-                self.tecla(&tecla, presionado, false, ctl, w, h);
+                self.tecla_mapeada(&tecla, combinacion, presionado, false, ctl, w, h);
             }
             Destino::Iniciar => {
                 if presionado {
-                    self.alternar_punteria(ctl, w, h);
+                    self.alternar_punteria(Some(combinacion), ctl, w, h);
                 }
             }
             Destino::Suspender => {
@@ -1998,7 +2042,7 @@ impl Motor {
             for c in completas.into_iter().filter(|c| Some(partes(c).len()) == largo) {
                 if !self.combos.contains(&c) {
                     for destino in self.destinos(&c) {
-                        self.hacer(destino, true, &ctl, w, h);
+                        self.hacer(destino, &c, true, &ctl, w, h);
                     }
                     self.combos.push(c);
                 }
@@ -2009,7 +2053,7 @@ impl Motor {
             self.combos = siguen;
             for c in sueltas {
                 for destino in self.destinos(&c) {
-                    self.hacer(destino, false, &ctl, w, h);
+                    self.hacer(destino, &c, false, &ctl, w, h);
                 }
             }
         }
@@ -2172,7 +2216,13 @@ impl Motor {
             }
         }
         let Some(r) = self.mapa.as_ref().and_then(|m| m.raton.as_ref()) else { return };
-        let sens = (r.sens as f64, r.sens as f64 * r.ratio_y as f64);
+        let mut sens = (r.sens as f64, r.sens as f64 * r.ratio_y as f64);
+        if r.reduccion_al_subir != 0 && self.mirar.is_none() {
+            if let Some(disparo) = &mut self.disparo {
+                let intensidad = f64::from(r.reduccion_al_subir.min(100)) / 100.0;
+                sens.0 *= disparo.factor_horizontal(delta, intensidad, Instant::now());
+            }
+        }
         self.mover_camara(delta, sens, ctl, w, h);
     }
 
@@ -2523,22 +2573,37 @@ impl Motor {
     /// Suelta la puntería (el mouse vuelve a ser un cursor), si estaba activa.
     pub fn soltar_punteria(&mut self, ctl: &Control, w: f32, h: f32) {
         if self.apuntando {
-            self.alternar_punteria(ctl, w, h);
+            self.alternar_punteria(None, ctl, w, h);
         }
     }
 
-    fn alternar_punteria(&mut self, ctl: &Control, w: f32, h: f32) {
+    fn alternar_punteria(&mut self, origen: Option<&str>, ctl: &Control, w: f32, h: f32) {
         self.apuntando = !self.apuntando;
         if !self.apuntando {
             self.soltar_apunte(ctl, w, h);
         }
+        let tecla = origen.or_else(|| self.mapa.as_ref().map(|m| m.cambio.as_str())).unwrap_or_default();
+        let (estado, accion) = if self.apuntando {
+            ("Puntería activada", "para soltar el cursor")
+        } else {
+            ("Cursor libre", "para apuntar")
+        };
+        self.aviso_punteria = Some(if tecla.is_empty() {
+            estado.to_string()
+        } else {
+            format!("{estado} · {} {accion}", etiqueta(tecla))
+        });
+    }
+
+    pub fn tomar_aviso_punteria(&mut self) -> Option<String> {
+        self.aviso_punteria.take()
     }
 
     /// Levanta los dedos de la puntería: el de la cámara (o el del ojo) y el de disparo.
     fn soltar_apunte(&mut self, ctl: &Control, w: f32, h: f32) {
         self.levantar_apunte(ctl, w, h);
         self.mirar = None;
-        if let Some(pos) = self.disparo.take() {
+        if let Some(Disparo { punto: pos, .. }) = self.disparo.take() {
             self.tocar(ctl, SOLTAR, ID_DISPARO, pos.x as i32, pos.y as i32, w, h);
         }
     }
@@ -2868,7 +2933,7 @@ impl Motor {
                 if self.mapa.as_ref().is_some_and(|m| m.raton.is_some()) {
                     let quiero = modo.unwrap_or(!self.apuntando);
                     if quiero != self.apuntando {
-                        self.alternar_punteria(ctl, w, h);
+                        self.alternar_punteria(None, ctl, w, h);
                     }
                 }
             }
@@ -2947,6 +3012,49 @@ mod pruebas {
             assert!(motor.apuntando);
             assert!(motor.tecla(&us, true, false, ctl, W, H));
             assert!(!motor.apuntando);
+        });
+    }
+
+    #[test]
+    fn el_aviso_de_punteria_muestra_el_control_que_la_alterno() {
+        let combinacion = "GamepadLeftShoulder + GamepadRightThumb";
+        let mapa = Mapa::desde_json(serde_json::json!({
+            "switchKey": "F",
+            "mouseMoveMap": {
+                "startPos": {"x": 0.5, "y": 0.5},
+                "gamepad": {"startStopKey": combinacion}
+            },
+            "keyMapNodes": [{
+                "type": "KMT_CLICK",
+                "key": "XButton1",
+                "pos": {"x": 0.2, "y": 0.4},
+                "switchMap": true,
+                "gamepadKeys": ["GamepadA"]
+            }]
+        })).unwrap();
+        toques(mapa, |motor, ctl| {
+            assert!(motor.tecla("F", true, false, ctl, W, H));
+            assert_eq!(motor.tomar_aviso_punteria().as_deref(), Some("Puntería activada · F para soltar el cursor"));
+            assert!(motor.tecla("F", true, true, ctl, W, H));
+            assert_eq!(motor.tomar_aviso_punteria(), None);
+            assert!(motor.tecla("F", false, false, ctl, W, H));
+            assert_eq!(motor.tomar_aviso_punteria(), None);
+
+            assert!(motor.boton(PointerButton::Extra1, true, ctl, W, H));
+            assert_eq!(motor.tomar_aviso_punteria().as_deref(), Some("Cursor libre · Lateral 1 para apuntar"));
+            motor.boton(PointerButton::Extra1, false, ctl, W, H);
+
+            motor.fijar_salida(Some(ctl.clone()), W, H);
+            motor.boton_mando("GamepadLeftShoulder", true);
+            assert_eq!(motor.tomar_aviso_punteria(), None);
+            motor.boton_mando("GamepadRightThumb", true);
+            assert_eq!(motor.tomar_aviso_punteria(), Some(format!("Puntería activada · {} para soltar el cursor", etiqueta(combinacion))));
+            motor.boton_mando("GamepadRightThumb", false);
+            motor.boton_mando("GamepadLeftShoulder", false);
+            motor.boton_mando("GamepadA", true);
+            assert_eq!(motor.tomar_aviso_punteria(), Some(format!("Cursor libre · {} para apuntar", etiqueta("GamepadA"))));
+            motor.boton_mando("GamepadA", false);
+            motor.fijar_salida(None, W, H);
         });
     }
 
@@ -3051,6 +3159,52 @@ mod pruebas {
         let mut r = Raton::nuevo(Punto::nuevo(ancla.0, ancla.1));
         (r.sens, r.ratio_y, r.tweaks) = (1.0, 1.0, tweaks);
         r
+    }
+
+    #[test]
+    fn una_cuenta_lateral_del_mismo_arrastre_se_reduce_sin_acumularla() {
+        let mut disparo = Disparo { punto: Vec2::ZERO, ultimo_ascenso: None };
+        let inicio = Instant::now();
+        assert_eq!(disparo.factor_horizontal(Vec2::new(1.0, -4.0), 0.5, inicio), 0.625);
+        let cerca = inicio + Duration::from_millis(3);
+        assert_eq!(disparo.factor_horizontal(Vec2::new(-1.0, 0.0), 0.5, cerca), 0.5);
+        assert_eq!(disparo.factor_horizontal(Vec2::new(1.0, 0.0), 0.5, inicio + Duration::from_millis(9)), 1.0);
+        disparo.factor_horizontal(Vec2::new(0.0, -4.0), 0.5, cerca);
+        assert_eq!(disparo.factor_horizontal(Vec2::new(2.0, 0.0), 0.5, cerca), 1.0);
+        assert_eq!(disparo.factor_horizontal(Vec2::new(1.0, 0.0), 0.5, cerca), 1.0);
+    }
+
+    #[test]
+    fn estabilizar_el_arrastre_conserva_el_eje_vertical_y_los_giros() {
+        let mut r = puntero((0.5, 0.5), SIN_RECENTRAR);
+        r.sens = 2.0;
+        r.ratio_y = 1.25;
+        r.reduccion_al_subir = 50;
+        r.aceleracion = true;
+        let mapa = Mapa { raton: Some(r), ..Mapa::default() };
+        toques(mapa, |motor, ctl| {
+            let ascenso = Vec2::new(1.0, -4.0);
+            let y = f64::from(acelerar(ascenso.y)) * 2.5;
+            motor.apuntando = true;
+            motor.mover(ascenso, ctl, W, H);
+            assert_eq!(motor.apunte.as_ref().unwrap().acumulado, (2.0, y));
+            assert!(motor.boton(PointerButton::Primary, true, ctl, W, H));
+            motor.mover(ascenso, ctl, W, H);
+            assert_eq!(motor.apunte.as_ref().unwrap().acumulado, (3.25, y * 2.0));
+
+            let diagonal = Vec2::new(4.0, -4.0);
+            let x = 3.25 + f64::from(acelerar(diagonal.x)) * 2.0;
+            motor.mover(diagonal, ctl, W, H);
+            assert_eq!(motor.apunte.as_ref().unwrap().acumulado, (x, y * 3.0));
+            motor.mapa.as_mut().unwrap().raton.as_mut().unwrap().reduccion_al_subir = 0;
+            motor.mover(ascenso, ctl, W, H);
+            assert_eq!(motor.apunte.as_ref().unwrap().acumulado, (x + 2.0, y * 4.0));
+
+            assert!(motor.boton(PointerButton::Primary, false, ctl, W, H));
+            motor.mapa.as_mut().unwrap().raton.as_mut().unwrap().reduccion_al_subir = 50;
+            motor.mover(ascenso, ctl, W, H);
+            assert_eq!(motor.apunte.as_ref().unwrap().acumulado, (x + 4.0, y * 5.0));
+        });
     }
 
     #[test]

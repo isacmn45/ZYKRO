@@ -10,9 +10,10 @@
 //! Se reproduce con un flujo de PulseAudio (pipewire-pulse). Detalles en
 //! servidor/src/com/zykro/servidor/Audio.java.
 
-use std::io;
+use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +32,7 @@ use nix::errno::Errno;
 use nix::sys::socket::{connect, recvmsg, socket, AddressFamily, ControlMessageOwned, MsgFlags, SockFlag, SockType, UnixAddr};
 
 const SOCKET: &str = "/tmp/zykro-android/audio.sock";
+const PRIMARIO: &str = "/tmp/zykro-android/audio-primario.sock";
 const CABECERA: usize = 0x400;
 const ENTRADAS: usize = 0x40;
 /// Sonido guardado en el servidor: lo justo para no cortarse.
@@ -81,6 +83,11 @@ struct Formato {
 }
 
 pub fn iniciar() {
+    thread::Builder::new().name("zykro-audio-primario".into()).spawn(|| {
+        if let Err(e) = servir_primario() {
+            eprintln!("[audio] No se pudo abrir la salida primaria de Android: {e}");
+        }
+    }).expect("no se pudo crear el hilo de salida primaria");
     thread::Builder::new()
         .name("zykro-audio".into())
         .spawn(|| {
@@ -96,6 +103,67 @@ pub fn iniciar() {
             }
         })
         .expect("no se pudo crear el hilo de audio");
+}
+
+/// Android enruta los juegos y las conversaciones a la salida primaria durante el chat de voz.
+/// El HAL la envía por esta conexión. Los demás sonidos siguen llegando por REMOTE_SUBMIX.
+fn servir_primario() -> io::Result<()> {
+    let ruta = Path::new(PRIMARIO);
+    std::fs::create_dir_all(ruta.parent().unwrap())?;
+    match std::fs::remove_file(ruta) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let servidor = UnixListener::bind(ruta)?;
+    std::fs::set_permissions(ruta, std::fs::Permissions::from_mode(0o666))?;
+    for cliente in servidor.incoming() {
+        let cliente = cliente?;
+        thread::Builder::new().name("zykro-audio-voz".into()).spawn(move || {
+            if let Err(e) = recibir_primario(cliente) {
+                if !matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+                {
+                    eprintln!("[audio] Salida primaria: {e}");
+                }
+            }
+        })?;
+    }
+    Ok(())
+}
+
+fn recibir_primario(mut cliente: UnixStream) -> io::Result<()> {
+    cliente.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut saludo = [0u8; 12];
+    cliente.read_exact(&mut saludo)?;
+    let frecuencia = u32::from_be_bytes(saludo[4..8].try_into().unwrap());
+    let canales = u32::from_be_bytes(saludo[8..12].try_into().unwrap());
+    if &saludo[..4] != b"ZOUT" || !(8000..=96000).contains(&frecuencia) || !(1..=2).contains(&canales) {
+        return Err(io::Error::other("Formato de la salida primaria inválido"));
+    }
+    let formato = Formato { frecuencia, canales };
+    let mut dispositivo = SALIDA.lock().unwrap().clone();
+    let mut salida = abrir_salida(&formato).map_err(io::Error::other)?;
+    let mut bloque = Vec::new();
+    loop {
+        let mut cantidad = [0u8; 4];
+        cliente.read_exact(&mut cantidad)?;
+        let bytes = u32::from_be_bytes(cantidad) as usize;
+        if bytes == 0 || bytes > 65536 || bytes % (canales as usize * 2) != 0 {
+            return Err(io::Error::other("Bloque de salida primaria inválido"));
+        }
+        bloque.resize(bytes, 0);
+        cliente.read_exact(&mut bloque)?;
+        let actual = SALIDA.lock().unwrap().clone();
+        if actual != dispositivo {
+            salida = abrir_salida(&formato).map_err(io::Error::other)?;
+            dispositivo = actual;
+        }
+        if SILENCIO.load(Ordering::Relaxed) || salida.get_latency().is_ok_and(|l| l.0 > RETRASO_MAX_MS * 1000) {
+            continue;
+        }
+        salida.write(&bloque).map_err(io::Error::other)?;
+    }
 }
 
 /// Una conexión: dura hasta que se cierra el socket (Android se apaga o se reinicia el servidor).

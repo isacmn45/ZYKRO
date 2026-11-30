@@ -36,7 +36,8 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
   mouse (la curva de Windows), mirar alrededor y cuándo el dedo vuelve a empezar al salirse de la
   pantalla. Android no predice los toques (con los del mouse, la mira temblaba al frenar). `` ` ``
   suspende o activa la puntería.
-- **Sonido** de Android.
+- **Sonido** de Android y micrófono de la laptop para el chat de voz. En Configuración › Dispositivos
+  se elige la entrada o se desactiva. La laptop captura mientras Android usa el micrófono.
 - **Configuración con las secciones de BlueStacks 5**, solo con lo que de verdad funciona aquí:
   - *Rendimiento:* modos (perfil de energía, prioridad de Android y una velocidad mínima para la GPU
     Intel, que evita los tirones; en AMD, Ultra la deja al máximo), núcleos para Android y FPS
@@ -45,7 +46,7 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
     ZYKRO y un cursor propio, grande y visible sobre cualquier juego.
   - *Gráficos:* Vulkan y OpenGL o solo OpenGL, y la GPU de Android (con dos).
   - *Juegos:* las apps que abren ZYKRO en pantalla completa.
-  - *Dispositivos* y *Gamepad:* la salida de sonido, y los mandos de la laptop (USB o Bluetooth)
+  - *Dispositivos* y *Gamepad:* la salida de sonido, el micrófono y los mandos de la laptop (USB o Bluetooth)
     llegan a Android como mandos propios, con sus botones en su lugar y vibración.
   - *Preferencias:* sonido al tocar, Esc para salir de la pantalla completa, notificaciones de
     Android en el escritorio, accesos directos de las apps en el menú de la laptop y la carpeta de
@@ -195,6 +196,7 @@ cadencia del juego y de la captura en Android. ZYKRO configura Android a 60 FPS 
 | `zykro/` | El código de ZYKRO (Rust, eframe/egui). |
 | `launcher/` | La pantalla de inicio de Android (Java, sin Gradle). `launcher/construir.sh` la compila con el SDK de Android; el APK ya compilado viene incluido y ZYKRO lo instala solo en Android. |
 | `servidor/` | El servidor de ZYKRO dentro de Android (Java, corre con `app_process`): la pantalla como DMA-BUF, sin comprimir ni copiar; los toques y teclas; el sonido en un anillo de memoria compartida; la app al frente y si un juego abrió su cuadro de texto. `servidor/construir.sh` lo compila con el SDK de Android; el `.jar` viene incluido. |
+| `microfono/` | Puente entre el Audio HAL de Android 13 y el micrófono de la laptop. Los módulos x86 y x86_64 vienen compilados. `microfono/construir.sh` los recompila con GCC multilib y las bibliotecas Bionic de la imagen local. |
 | `imagen/` | Arma la imagen de Android de ZYKRO (`imagen/construir.sh`): redroid 13 con Houdini 14 parcheado, Google Play, el servidor, las superposiciones y propiedades de un teléfono normal. Si la imagen cambia, ZYKRO recrea el contenedor con ella al abrirse (mismos datos). |
 | `preparar-android.sh` | Deja listo Android: Docker, binder, uinput y la imagen. |
 | `instalacion/sistema.sh` | Detecta la distribución, instala dependencias y configura Rust y los permisos. |

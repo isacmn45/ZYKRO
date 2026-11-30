@@ -224,6 +224,15 @@ pub fn terminar() {
     }
 }
 
+/// Confirma el estado de la superficie compartida con winit antes de desbloquear el puntero.
+pub fn confirmar_superficie() {
+    RITMO.with_borrow(|r| {
+        if let Some(r) = r {
+            r.superficie.commit();
+        }
+    });
+}
+
 /// Pide el aviso de KWin para el cuadro que se está dibujando. Va en cada cuadro, antes de entregarlo;
 /// `tiempos` dice, si trae un cuadro nuevo de Android, cuándo lo avisó el servidor y cuándo quedó listo.
 pub fn enviar(tiempos: Option<(Instant, Instant)>) {

@@ -45,6 +45,7 @@ pub struct Estado {
     /// Aviso corto en la esquina (captura guardada, APK instalada...).
     pub aviso: Option<(String, Instant)>,
     pub control: Option<Control>,
+    /// Resolución del cuadro que está mostrando la ventana.
     pub pantalla: Option<(u32, u32)>,
     pub config: Config,
     /// Configuración de Android que se aplica al arrancar recreando el contenedor (ZYKRO se
@@ -309,20 +310,19 @@ fn conectar_y_recibir(ctx: &egui::Context, estado: &EstadoCompartido, destino: &
     // El servidor manda la cabecera y el cuadro actual en cuanto se conecta. Si no llegan, está
     // trabado: se reinicia y se vuelve a conectar.
     socket_video.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let pantalla = match video::leer_cabecera(&mut socket_video) {
-        Ok(p) => p,
+    match video::leer_cabecera(&mut socket_video) {
+        Ok(()) => {}
         Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
             reiniciar_servidor();
             return Err(std::io::Error::other("El servidor de video no respondía: se reinició"));
         }
         Err(e) => return Err(e),
-    };
+    }
     socket_video.set_read_timeout(None)?;
 
     {
         let mut s = estado.lock().unwrap();
         s.control = Some(control);
-        s.pantalla = Some((pantalla.ancho, pantalla.alto));
         s.mensaje.clear();
         s.error = false;
     }
@@ -742,6 +742,12 @@ pub fn aplicar_preferencias(config: &config::Config) {
 /// Cierra una app quitando su tarea raíz.
 pub fn cerrar_tarea(raiz: u32) {
     docker(&["exec", CONTENEDOR, "am", "stack", "remove", &raiz.to_string()]);
+}
+
+/// Vuelve a Inicio mientras el selector de recientes muestra su propia animación.
+pub fn ir_al_inicio_sin_animacion() -> bool {
+    shell(&format!("am start -W --user 0 --activity-no-animation {INTENTO_INICIO}"))
+        .is_some_and(|salida| salida.lines().any(|l| l.trim() == "Status: ok"))
 }
 
 /// Configuración de Android con la que está creado el contenedor.

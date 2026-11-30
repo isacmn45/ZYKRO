@@ -1479,6 +1479,9 @@ impl Editor {
                             decimal(ui, &mut vertical, 0.01..=100.0);
                         });
                         r.ratio_y = vertical / r.sens.max(0.01);
+                        fila(ui, "Estabilidad al subir", |ui| {
+                            estabilidad_al_subir(ui, r);
+                        });
                         fila(ui, "Ajustes", |ui| {
                             ui.add(egui::DragValue::new(&mut r.tweaks).range(0..=999_999_999)).on_hover_text(AYUDA_AJUSTES);
                         });
@@ -1818,6 +1821,12 @@ pub fn sensibilidad(ui: &mut egui::Ui, r: &mut Raton) -> bool {
     cambio
 }
 
+pub fn estabilidad_al_subir(ui: &mut egui::Ui, r: &mut Raton) -> bool {
+    ui.add(egui::Slider::new(&mut r.reduccion_al_subir, 0..=100).suffix(" %"))
+        .on_hover_text("Reduce los desvíos laterales pequeños al levantar la mira mientras disparas. Con 0 % se desactiva.")
+        .changed()
+}
+
 /// Mosaico de un tipo de control en el panel (se arrastra a la pantalla o se hace clic).
 fn mosaico(ui: &mut egui::Ui, glifo: &str, nombre: &str, habilitado: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(80.0, 64.0), Sense::click_and_drag());
@@ -1946,6 +1955,7 @@ mod pruebas {
             "Suspender",
             "Sensibilidad del mouse X",
             "Sensibilidad del mouse Y",
+            "Estabilidad al subir",
             "Ajustes",
             "Aceleración del mouse",
             "Punto de mira",

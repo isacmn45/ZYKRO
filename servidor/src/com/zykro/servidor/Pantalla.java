@@ -1,6 +1,8 @@
 package com.zykro.servidor;
 
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager.DisplayListener;
+import android.os.Handler;
 import android.os.IBinder;
 import android.view.Surface;
 import java.lang.reflect.Method;
@@ -24,12 +26,36 @@ final class Pantalla {
 
     /** Tamaño, giro y pila de capas de la pantalla principal. */
     static Pantalla actual() throws Exception {
-        Class<?> global = Class.forName("android.hardware.display.DisplayManagerGlobal");
-        Object dm = global.getMethod("getInstance").invoke(null);
-        Object info = global.getMethod("getDisplayInfo", int.class).invoke(dm, 0);
+        Object dm = administrador();
+        Object info = dm.getClass().getMethod("getDisplayInfo", int.class).invoke(dm, 0);
         Class<?> c = info.getClass();
         return new Pantalla(c.getField("logicalWidth").getInt(info), c.getField("logicalHeight").getInt(info),
             c.getField("rotation").getInt(info), c.getField("layerStack").getInt(info));
+    }
+
+    private static Object administrador() throws Exception {
+        return Class.forName("android.hardware.display.DisplayManagerGlobal").getMethod("getInstance").invoke(null);
+    }
+
+    static void vigilar(DisplayListener oyente, Handler handler) throws Exception {
+        Object dm = administrador();
+        try {
+            // Android 13: EVENT_FLAG_DISPLAY_CHANGED.
+            dm.getClass().getMethod("registerDisplayListener", DisplayListener.class, Handler.class, long.class)
+                .invoke(dm, oyente, handler, 1L << 2);
+        } catch (NoSuchMethodException e) {
+            dm.getClass().getMethod("registerDisplayListener", DisplayListener.class, Handler.class)
+                .invoke(dm, oyente, handler);
+        }
+    }
+
+    static void dejarDeVigilar(DisplayListener oyente) throws Exception {
+        Object dm = administrador();
+        dm.getClass().getMethod("unregisterDisplayListener", DisplayListener.class).invoke(dm, oyente);
+    }
+
+    boolean mismaGeometria(Pantalla otra) {
+        return otra != null && ancho == otra.ancho && alto == otra.alto && rotacion == otra.rotacion && capas == otra.capas;
     }
 
     private static Class<?> sc() throws ClassNotFoundException {
