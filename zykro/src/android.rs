@@ -461,6 +461,35 @@ pub const INICIO: &str = "com.zykro.inicio";
 const ACTIVIDAD_INICIO: &str = "com.zykro.inicio/.Inicio";
 const INTENTO_INICIO: &str = "-a android.intent.action.MAIN -c android.intent.category.HOME";
 
+/// Las pantallas de inicio de otras apps en la respuesta de `query-activities`, si la de ZYKRO está.
+/// La de Configuración (`FallbackHome`) es parte del arranque de Android y no se ofrece como opción.
+fn otros_inicios(consulta: &str) -> Vec<&str> {
+    let todas: Vec<&str> = consulta.lines().map(str::trim).filter(|l| l.contains('/') && !l.contains(' ')).collect();
+    if !todas.contains(&ACTIVIDAD_INICIO) {
+        return Vec::new();
+    }
+    todas.into_iter().filter(|c| *c != ACTIVIDAD_INICIO && !c.starts_with("com.android.settings/") && !c.contains('\'')).collect()
+}
+
+/// La pantalla de inicio de ZYKRO es la única: a cualquier otra app que quiera serlo (Nova,
+/// Microsoft Launcher…) se le desactiva esa actividad, así Android no la ofrece como predeterminada.
+/// `al_frente` es el paquete que se está viendo.
+pub fn proteger_inicio(al_frente: &str) {
+    let Some(salida) = shell(&format!("cmd package query-activities --brief --user 0 {INTENTO_INICIO}")) else { return };
+    let otros = otros_inicios(&salida);
+    if otros.is_empty() {
+        return;
+    }
+    for componente in &otros {
+        let _ = shell(&format!("pm disable --user 0 '{componente}'"));
+    }
+    let _ = shell(&format!("cmd package set-home-activity --user 0 {ACTIVIDAD_INICIO}"));
+    // Si ya se está viendo el otro inicio, se cambia por el nuestro.
+    if otros.iter().any(|c| c.split('/').next() == Some(al_frente)) {
+        let _ = shell(&format!("am start --user 0 {INTENTO_INICIO} -n {ACTIVIDAD_INICIO}"));
+    }
+}
+
 /// Prepara Home antes de conectar el video. Si ya hay otra app al frente, se conserva su tarea.
 fn asegurar_inicio() -> Result<(), String> {
     let estaba = shell(&format!("pm path --user 0 {INICIO}")).is_some_and(|s| s.starts_with("package:"));
@@ -873,6 +902,15 @@ fn comando_run(info: &serde_json::Value, nueva: &config::Android) -> Result<Vec<
 
 #[cfg(test)]
 mod pruebas {
+    #[test]
+    fn solo_se_desactivan_los_otros_inicios() {
+        use super::otros_inicios;
+        let consulta = "2 activities found:\n  Activity #0:\n    priority=0 match=0x108000 isDefault=true\n    com.zykro.inicio/.Inicio\n    com.android.settings/.FallbackHome\n    com.teslacoilsw.launcher/.NovaLauncher\n";
+        assert_eq!(otros_inicios(consulta), ["com.teslacoilsw.launcher/.NovaLauncher"]);
+        // Sin la de ZYKRO no se toca ninguna: Android se quedaría sin pantalla de inicio.
+        assert!(otros_inicios("com.teslacoilsw.launcher/.NovaLauncher\n").is_empty());
+    }
+
     #[test]
     fn solo_reemplaza_el_inicio_provisional() {
         use super::inicio_provisional;

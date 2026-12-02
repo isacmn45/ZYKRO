@@ -73,9 +73,11 @@ teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
   No están la cámara ni el micrófono (este Android no los tiene) ni la memoria (Android comparte la de
   la laptop).
 - **Pantalla completa** con FPS y temperatura en una esquina; la ventana mantiene la proporción de la
-  imagen al cambiar de tamaño. La pantalla de carga es un cielo con planetas.
+  imagen al cambiar de tamaño. La pantalla de carga tiene un fondo animado con el hexágono de ZYKRO.
 - **Pantalla de inicio propia**, compacta: buscador, tus apps y juegos, y
-  una carpeta con las del sistema. Mantener presionado un espacio vacío abre los **fondos de
+  una carpeta con las del sistema. Los iconos se mueven manteniéndolos presionados y, al soltar uno
+  sobre otro, se crea una carpeta. Es la única pantalla de inicio: a otros launchers que se instalen
+  se les desactiva esa función. Mantener presionado un espacio vacío abre los **fondos de
   pantalla**: doce fondos de ZYKRO, una imagen de tu computadora o una de la galería de Android
   (se recorta sola a la pantalla y respeta las fotos giradas del celular).
 - **Ajustes de Android compactos** dentro de ZYKRO, con el botón «Ajustes» del panel de
@@ -212,6 +214,12 @@ FPS de la barra de ZYKRO. Si la recepción sigue cerca de 60 y la barra baja a 4
 presentación en GNOME. Si también baja la recepción y hay cero copias por CPU, compara con la
 cadencia del juego y de la captura en Android. ZYKRO configura Android a 60 FPS por defecto.
 
+## Desinstalar
+
+En ZYKRO: **Configuración › Datos del usuario › Desinstalar ZYKRO**. También se puede correr
+`./desinstalar.sh` desde el repositorio. Quita el programa, sus accesos y Android; conserva tus apps,
+partidas y ajustes salvo que marques borrarlos. No quita Docker ni otros paquetes.
+
 ## Qué hay en el repositorio
 
 | Carpeta | Qué es |
@@ -226,6 +234,8 @@ cadencia del juego y de la captura en Android. ZYKRO configura Android a 60 FPS 
 | `pruebas/instalador.py` | Pruebas del instalador con gestores de paquetes y órdenes privilegiadas simulados; se ejecutan con `python3 pruebas/instalador.py`. |
 | `bin/teclado-android`, `src/teclado-fisico.c` | Crean un teclado "físico" vacío dentro de Android para que no muestre su teclado en pantalla; ZYKRO lo usa al arrancar. |
 | `superposiciones/` | Superposiciones de recursos que adaptan la interfaz de Android a una ventana de laptop: `configuracion/` (la app de Configuración), `sistema/` (centro de control y notificaciones) y `marco/` (sin barras de estado ni de navegación). `superposiciones/construir.sh` las compila; los APK vienen incluidos. |
+| `instalador/` | Instalador con ventana, **en desarrollo**: por ahora solo revisa el equipo y simula la instalación. |
+| `desinstalar.sh` | Quita ZYKRO (también desde Configuración › Datos del usuario). |
 | `config/keymap/` | Nuestro mapeo de teclas para Free Fire. |
 | `desktop/` | Acceso directo e ícono de ZYKRO. |
 

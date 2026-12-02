@@ -17,7 +17,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 "$HERRAMIENTAS/aapt2" compile --dir res -o "$TMP/recursos.zip"
 "$HERRAMIENTAS/aapt2" link -o "$TMP/base.apk" -I "$ANDROID_JAR" --manifest AndroidManifest.xml \
-    --min-sdk-version 28 --target-sdk-version 33 --version-code 8 --version-name 1.7 \
+    --min-sdk-version 28 --target-sdk-version 33 --version-code 10 --version-name 1.9 \
     --java "$TMP/gen" "$TMP/recursos.zip"
 
 # Concatenar texto sin invokedynamic: así d8 no tiene nada que traducir.

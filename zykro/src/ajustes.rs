@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -134,6 +134,10 @@ pub struct Ajustes {
     confirmar_restaurar: Option<PathBuf>,
     /// Respaldo a restaurar: la ventana principal se reabre con él.
     pub restaurar: Option<PathBuf>,
+    /// Se pidió desinstalar y falta confirmar: si también se borran los datos.
+    confirmar_desinstalar: Option<bool>,
+    /// Desinstalación confirmada (y si borra los datos): la ventana principal se cierra y la hace.
+    pub desinstalar: Option<bool>,
 }
 
 impl Ajustes {
@@ -158,7 +162,15 @@ impl Ajustes {
             actualizacion: Arc::default(),
             confirmar_restaurar: None,
             restaurar: None,
+            confirmar_desinstalar: None,
+            desinstalar: None,
         }
+    }
+
+    /// Abierta la ventana, muestra «Acerca de» con la versión nueva y el botón para actualizar.
+    pub fn mostrar_actualizacion(&mut self) {
+        self.pestana = Pestana::Acerca;
+        self.actualizacion.lock().unwrap().aviso = HAY_VERSION_NUEVA.into();
     }
 
     pub fn abrir(&mut self, actual: &Config) {
@@ -168,6 +180,7 @@ impl Ajustes {
         self.capturando = None;
         self.aviso_atajo = None;
         self.confirmar_restaurar = None;
+        self.confirmar_desinstalar = None;
         let a = &actual.android;
         self.orientacion = RESOLUCIONES.iter().find(|r| r.1 == a.ancho && r.2 == a.alto).map_or(Orientacion::Personalizada, |r| r.0);
         self.dpi_propio = !DPIS.iter().any(|d| d.0 == a.dpi);
@@ -270,7 +283,7 @@ impl Ajustes {
                     let boton = egui::Button::new(RichText::new("Guardar").color(egui::Color32::WHITE).strong())
                         .fill(ACENTO)
                         .min_size(Vec2::new(96.0, 30.0));
-                    if ui.add(boton).clicked() {
+                    if ui.add_enabled(hay_cambios(&self.original, &self.borrador), boton).clicked() {
                         guardar = Some(self.borrador.clone());
                         cerrar = true;
                     }
@@ -681,6 +694,38 @@ impl Ajustes {
                 });
             });
         }
+
+        ui.add_space(4.0);
+        titulo(ui, "Desinstalar");
+        let Some(mut borrar) = self.confirmar_desinstalar else {
+            if ui.add_enabled(!ocupado, egui::Button::new(format!("{}  Desinstalar ZYKRO…", ic::TRASH))).clicked() {
+                self.confirmar_desinstalar = Some(false);
+            }
+            return;
+        };
+        egui::Frame::new().fill(FONDO_CONTROL).corner_radius(6.0).inner_margin(12).show(ui, |ui| {
+            ui.label(RichText::new("¿Desinstalar ZYKRO?").strong().color(TEXTO));
+            if ui.checkbox(&mut borrar, "Borrar también mis apps, partidas y ajustes").changed() {
+                self.confirmar_desinstalar = Some(borrar);
+            }
+            nota(ui, if borrar {
+                "No se puede deshacer. Si quieres conservar algo, haz antes un respaldo."
+            } else {
+                "Tus apps, partidas y ajustes se conservan por si lo vuelves a instalar."
+            });
+            nota(ui, "ZYKRO se cerrará y se pedirá tu contraseña.");
+            ui.horizontal(|ui| {
+                let boton = egui::Button::new(RichText::new("Desinstalar").color(egui::Color32::WHITE).strong()).fill(crate::CERRAR_HOVER);
+                if ui.add_enabled(!ocupado, boton).clicked() {
+                    self.desinstalar = Some(borrar);
+                    self.confirmar_desinstalar = None;
+                    *cerrar = true;
+                }
+                if ui.button("Cancelar").clicked() {
+                    self.confirmar_desinstalar = None;
+                }
+            });
+        });
     }
 
     /// Corre `trabajo` en otro hilo con `estado` ocupado; lo que devuelve queda como aviso.
@@ -816,11 +861,38 @@ fn elegir_archivo(guardar: bool) -> Option<PathBuf> {
 }
 
 /// Compara el commit con el que se compiló ZYKRO con el último de GitHub.
+/// Hay una versión más nueva en GitHub (la ventana muestra un ícono junto a Configuración).
+pub static HAY_ACTUALIZACION: AtomicBool = AtomicBool::new(false);
+const HAY_VERSION_NUEVA: &str = "Hay una versión nueva en GitHub.";
+
+/// Busca actualizaciones en segundo plano: al abrir y cada 6 horas (cada 10 minutos si no hubo
+/// internet). `ZYKRO_PROBAR_ACTUALIZACION=1` finge que hay una, para ver el aviso.
+pub fn vigilar_actualizaciones(ctx: egui::Context) {
+    if std::env::var_os("ZYKRO_PROBAR_ACTUALIZACION").is_some() {
+        HAY_ACTUALIZACION.store(true, Ordering::Relaxed);
+        return;
+    }
+    let commit = env!("ZYKRO_COMMIT");
+    if commit.is_empty() {
+        return;
+    }
+    thread::spawn(move || loop {
+        let resultado = buscar_actualizacion(commit);
+        if resultado == HAY_VERSION_NUEVA {
+            HAY_ACTUALIZACION.store(true, Ordering::Relaxed);
+            ctx.request_repaint();
+            return;
+        }
+        let espera = if resultado.starts_with("No se pudo") { 10 * 60 } else { 6 * 60 * 60 };
+        thread::sleep(std::time::Duration::from_secs(espera));
+    });
+}
+
 fn buscar_actualizacion(commit: &str) -> String {
     let salida = Command::new("git").args(["ls-remote", REPOSITORIO, "refs/heads/main"]).output();
     match salida.ok().filter(|s| s.status.success()).map(|s| String::from_utf8_lossy(&s.stdout).split_whitespace().next().unwrap_or("").to_string()) {
         Some(ultimo) if ultimo == commit => "Tienes la versión más nueva.".into(),
-        Some(ultimo) if !ultimo.is_empty() => "Hay una versión nueva en GitHub.".into(),
+        Some(ultimo) if !ultimo.is_empty() => HAY_VERSION_NUEVA.into(),
         _ => "No se pudo revisar (¿hay internet?).".into(),
     }
 }
@@ -838,6 +910,17 @@ fn actualizar() {
     if Command::new("konsole").args(["-e", "sh", "-c", &orden]).spawn().is_err() {
         let _ = Command::new("x-terminal-emulator").args(["-e", "sh", "-c", &orden]).spawn();
     }
+}
+
+/// Si hay algo que guardar. El orden de las apps de pantalla completa no cuenta: quitar una y
+/// volver a marcarla la deja al final de la lista.
+fn hay_cambios(original: &Config, borrador: &Config) -> bool {
+    let ordenada = |c: &Config| {
+        let mut c = c.clone();
+        c.pantalla_completa.sort();
+        c
+    };
+    ordenada(original) != ordenada(borrador)
 }
 
 /// Un modo de rendimiento como opción elegible: ícono y nombre.
@@ -896,4 +979,22 @@ pub(crate) fn pestana(ui: &mut egui::Ui, elegida: bool, glifo: &str, nombre: &st
     ui.painter().text(egui::pos2(rect.min.x + 24.0, y), Align2::LEFT_CENTER, glifo, FontId::proportional(15.0), color);
     ui.painter().text(egui::pos2(rect.min.x + 48.0, y), Align2::LEFT_CENTER, nombre, FontId::proportional(13.5), color);
     resp
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn guardar_solo_se_activa_si_algo_cambio() {
+        let original = Config { pantalla_completa: vec!["a".into(), "b".into()], ..Config::default() };
+        let mut borrador = original.clone();
+        assert!(!hay_cambios(&original, &borrador));
+        borrador.pantalla_completa.reverse();
+        assert!(!hay_cambios(&original, &borrador));
+        borrador.mostrar_fps = !borrador.mostrar_fps;
+        assert!(hay_cambios(&original, &borrador));
+        borrador.mostrar_fps = original.mostrar_fps;
+        assert!(!hay_cambios(&original, &borrador));
+    }
 }

@@ -1,6 +1,6 @@
-//! Pantalla de carga mientras Android arranca, al estilo de BlueStacks 5: una ilustración que cubre
-//! toda la imagen (un cielo con planetas, dibujado aquí con los colores de ZYKRO) y abajo una franja
-//! con el paso actual y una barra de progreso delgada.
+//! Pantalla de carga mientras Android arranca: un fondo propio de ZYKRO que sale de su logo (panal de
+//! hexágonos, ondas alrededor del ícono y trazos de velocidad) y abajo una franja con el paso actual y
+//! una barra de progreso delgada.
 
 use std::f32::consts::TAU;
 use std::time::Instant;
@@ -32,31 +32,9 @@ pub struct Vista {
     pub error: bool,
     /// Hay un cuadro de Android detrás (se perdió la conexión): se oscurece en vez de taparlo.
     pub sobre_video: bool,
-    /// Ícono de la app.
+    /// Ícono de la app, sin su cuadro de fondo.
     pub logo: egui::TextureId,
 }
-
-/// Un planeta: centro (en partes del ancho y el alto), radio (en partes del alto), colores de la cara
-/// iluminada y del borde en sombra, manchas y, si tiene, anillo (color e inclinación en grados).
-struct Planeta {
-    x: f32,
-    y: f32,
-    radio: f32,
-    luz: u32,
-    sombra: u32,
-    manchas: &'static [(f32, f32, f32)],
-    anillo: Option<(u32, f32)>,
-}
-
-#[rustfmt::skip]
-const PLANETAS: [Planeta; 6] = [
-    Planeta { x: 0.04, y: 0.40, radio: 0.22, luz: 0xF4A259, sombra: 0x7A1F55, manchas: &[(-0.3, -0.2, 0.32), (0.25, 0.35, 0.22), (0.4, -0.45, 0.14)], anillo: None },
-    Planeta { x: 0.98, y: 0.50, radio: 0.21, luz: 0xE0569B, sombra: 0x3E1150, manchas: &[(-0.35, 0.1, 0.3), (0.1, -0.4, 0.2), (0.2, 0.45, 0.16)], anillo: None },
-    Planeta { x: 0.17, y: 0.70, radio: 0.065, luz: 0xFFD27A, sombra: 0xB4481C, manchas: &[(-0.2, 0.25, 0.3)], anillo: Some((0xE7A73C, -18.0)) },
-    Planeta { x: 0.83, y: 0.74, radio: 0.055, luz: 0xFF7A99, sombra: 0x861A42, manchas: &[(0.2, -0.2, 0.3)], anillo: Some((0xD9A445, 14.0)) },
-    Planeta { x: 0.23, y: 0.12, radio: 0.035, luz: 0xA9DDFF, sombra: 0x2C4C8F, manchas: &[(0.1, 0.1, 0.35)], anillo: None },
-    Planeta { x: 0.79, y: 0.15, radio: 0.042, luz: 0xFFB8D6, sombra: 0x962A68, manchas: &[(-0.15, 0.2, 0.32)], anillo: None },
-];
 
 pub fn dibujar(ui: &egui::Ui, area: Rect, v: &Vista) {
     let p = ui.painter_at(area);
@@ -69,10 +47,11 @@ pub fn dibujar(ui: &egui::Ui, area: Rect, v: &Vista) {
     if v.sobre_video {
         p.rect_filled(escena, 0.0, Color32::from_black_alpha(200));
     } else {
-        cielo(&p, escena, tiempo);
         let c = escena.center() - Vec2::new(0.0, 18.0 * e);
+        fondo(&p, escena, c, e, tiempo);
         let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        p.image(v.logo, Rect::from_center_size(c, Vec2::splat(64.0 * e)), uv, Color32::WHITE);
+        // Sin el cuadro de fondo el hexágono ocupa menos: se dibuja un poco más grande.
+        p.image(v.logo, Rect::from_center_size(c, Vec2::splat(84.0 * e)), uv, Color32::WHITE);
         let mut nombre = LayoutJob::default();
         let formato = TextFormat { font_id: FontId::proportional(19.0 * e), color: TEXTO, extra_letter_spacing: 6.0 * e, ..Default::default() };
         nombre.append(NOMBRE, 0.0, formato);
@@ -132,95 +111,69 @@ pub fn dibujar(ui: &egui::Ui, area: Rect, v: &Vista) {
     }
 }
 
-/// El cielo: degradado violeta, un brillo al centro, estrellas que titilan, planetas que flotan
-/// despacio y una luna con cráteres abajo.
-fn cielo(p: &Painter, r: Rect, t: f32) {
+/// El fondo: degradado oscuro, un panal que recorre una franja de luz, trazos de velocidad y ondas
+/// hexagonales que salen del ícono (centrado en `c`).
+fn fondo(p: &Painter, r: Rect, c: Pos2, e: f32, t: f32) {
     let (w, h) = (r.width(), r.height());
-    degradado(p, r, color(0x1A0F3F), color(0x0C0720));
-    brillo(p, r.center() - Vec2::new(0.0, 0.08 * h), Vec2::new(0.42 * w, 0.55 * h), Color32::from_rgba_unmultiplied(0x8B, 0x3D, 0xF0, 90));
+    degradado(p, r, color(0x17102B), color(0x08060F));
+    brillo(p, c, Vec2::new(0.36 * w, 0.52 * h), Color32::from_rgba_unmultiplied(0x7C, 0x2D, 0xD9, 70));
+    brillo(p, c, Vec2::splat(120.0 * e), Color32::from_rgba_unmultiplied(0xD9, 0x46, 0xB8, 60));
 
-    // Estrellas: puntos y destellos de cuatro puntas, siempre en el mismo lugar.
-    for i in 0..140u32 {
-        let (x, y) = (azar(i * 3) * w, azar(i * 3 + 1) * h);
-        let fase = azar(i * 3 + 2) * TAU;
-        let brillo = 0.35 + 0.65 * (0.5 + 0.5 * (t * (0.8 + azar(i) * 1.6) + fase).sin());
-        let centro = r.min + Vec2::new(x, y);
-        if i % 9 == 0 {
-            let largo = (4.0 + azar(i + 7) * 6.0) * (h / 600.0).max(0.6);
-            let c = Color32::from_white_alpha((200.0 * brillo) as u8);
-            p.add(Shape::convex_polygon(vec![centro - Vec2::X * largo, centro - Vec2::Y * largo * 0.22, centro + Vec2::X * largo, centro + Vec2::Y * largo * 0.22], c, Stroke::NONE));
-            p.add(Shape::convex_polygon(vec![centro - Vec2::Y * largo, centro - Vec2::X * largo * 0.22, centro + Vec2::Y * largo, centro + Vec2::X * largo * 0.22], c, Stroke::NONE));
-        } else {
-            let tonos = [0xFFFFFF, 0xF472B6, 0x60A5FA];
-            let base = color(tonos[(i % 3) as usize]);
-            p.circle_filled(centro, 0.8 + azar(i + 11) * 1.6, base.gamma_multiply(0.75 * brillo));
+    // Panal: más tenue junto al ícono; una franja de luz lo cruza en diagonal cada pocos segundos.
+    let lado = (h / 17.0).clamp(22.0, 46.0);
+    let (paso_x, paso_y) = (lado * 3f32.sqrt(), lado * 1.5);
+    let recorrido = w + h * 0.6 + 500.0;
+    let luz = (t * 0.16).fract() * recorrido - 250.0;
+    for fila in 0..=(h / paso_y) as i32 + 1 {
+        for columna in 0..=(w / paso_x) as i32 + 1 {
+            let x = columna as f32 * paso_x + if fila % 2 == 0 { 0.0 } else { paso_x / 2.0 };
+            let y = fila as f32 * paso_y;
+            let centro = r.min + Vec2::new(x, y);
+            let lejos = ((centro - c).length() / (0.45 * w)).clamp(0.0, 1.0);
+            let franja = (1.0 - ((x + y * 0.6 - luz) / 200.0).abs()).max(0.0);
+            let alfa = 5.0 + 17.0 * lejos + 60.0 * franja * franja;
+            let tono = Color32::from_rgba_unmultiplied(0xA8, 0x6B, 0xFF, alfa as u8);
+            hexagono(p, centro, lado * 0.92, Stroke::new(1.0, tono));
         }
     }
 
-    // Colinas en las esquinas de abajo y la luna al centro.
-    esfera(p, r.left_bottom() + Vec2::new(0.02 * w, 0.06 * h), 0.24 * h, color(0xB4357A), color(0x3D0B2E));
-    esfera(p, r.right_bottom() + Vec2::new(-0.03 * w, 0.08 * h), 0.27 * h, color(0xA42F75), color(0x360A2B));
-    let radio_luna = 0.62 * w;
-    let luna = Pos2::new(r.center().x, r.max.y + radio_luna - 0.2 * h);
-    brillo(p, luna - Vec2::new(0.0, radio_luna), Vec2::new(0.5 * w, 0.16 * h), Color32::from_rgba_unmultiplied(0xA7, 0x6B, 0xFF, 70));
-    esfera(p, luna, radio_luna, color(0x9B6BFF), color(0x2E1466));
-    // Cráteres sobre la superficie (siguen su curva): fondo oscuro y el borde de abajo iluminado.
-    for &(dx, abajo, ancho) in &[(-0.24, 0.45, 0.055), (-0.07, 0.25, 0.035), (0.12, 0.5, 0.065), (0.27, 0.3, 0.032), (-0.13, 0.75, 0.03), (0.02, 0.7, 0.045)] {
-        let x = dx * w;
-        let borde = luna.y - (radio_luna * radio_luna - x * x).max(0.0).sqrt();
-        let c = Pos2::new(r.center().x + x, borde + (r.max.y - borde) * abajo);
-        let radio = Vec2::new(ancho * w, ancho * w * 0.34);
-        p.add(Shape::ellipse_filled(c + Vec2::new(0.0, radio.y * 0.3), radio, color(0xB99BFF).gamma_multiply(0.55)));
-        p.add(Shape::ellipse_filled(c, radio, color(0x3A1B85).gamma_multiply(0.9)));
+    // Trazos de velocidad, como las líneas del logo: cruzan hacia la derecha dejando estela.
+    for i in 0..22u32 {
+        let largo = (50.0 + azar(i * 5) * 150.0) * e;
+        let y = r.min.y + azar(i * 5 + 1) * h;
+        let avance = (azar(i * 5 + 2) + t * (0.06 + azar(i * 5 + 3) * 0.16)).fract();
+        let x = r.min.x - largo + avance * (w + largo * 2.0);
+        let tono = color([0xA855F7, 0xEC4899, 0x67E8F9][(i % 3) as usize]).gamma_multiply(0.3 + 0.4 * azar(i * 5 + 4));
+        estela(p, Pos2::new(x, y), largo, 1.0 + (i % 2) as f32, tono);
     }
 
-    for (i, pl) in PLANETAS.iter().enumerate() {
-        let flota = (t * 0.45 + i as f32 * 1.7).sin() * 0.006 * h;
-        let c = r.min + Vec2::new(pl.x * w, pl.y * h + flota);
-        let radio = pl.radio * h;
-        brillo(p, c, Vec2::splat(radio * 1.45), color(pl.luz).gamma_multiply(0.18));
-        if let Some((tono, grados)) = pl.anillo {
-            anillo(p, c, radio, color(tono), grados, false);
-        }
-        esfera(p, c, radio, color(pl.luz), color(pl.sombra));
-        for &(dx, dy, tam) in pl.manchas {
-            let m = c + Vec2::new(dx, dy) * radio;
-            p.add(Shape::ellipse_filled(m, Vec2::new(tam * radio, tam * radio * 0.6), color(pl.sombra).gamma_multiply(0.35)));
-        }
-        if let Some((tono, grados)) = pl.anillo {
-            anillo(p, c, radio, color(tono), grados, true);
-        }
+    // Tres ondas que salen del ícono.
+    for i in 0..3 {
+        let fase = (t * 0.32 + i as f32 / 3.0).fract();
+        let radio = (46.0 + fase * 150.0) * e;
+        let tono = color(0xC084FC).gamma_multiply((1.0 - fase).powi(2) * 0.7);
+        hexagono(p, c, radio, Stroke::new(1.5, tono));
     }
 }
 
-/// Un círculo con volumen: la cara iluminada arriba a la izquierda y el borde en sombra.
-fn esfera(p: &Painter, c: Pos2, radio: f32, luz: Color32, sombra: Color32) {
+/// El contorno de un hexágono con las puntas arriba y abajo, como el del logo.
+fn hexagono(p: &Painter, c: Pos2, radio: f32, trazo: Stroke) {
+    let puntos = (0..6).map(|i| c + Vec2::angled(TAU * (i as f32 / 6.0) - TAU / 4.0) * radio).collect();
+    p.add(Shape::closed_line(puntos, trazo));
+}
+
+/// Una línea que empieza transparente y termina del color `tono`.
+fn estela(p: &Painter, desde: Pos2, largo: f32, grueso: f32, tono: Color32) {
     let mut malla = Mesh::default();
-    malla.colored_vertex(c - Vec2::splat(radio * 0.35), luz);
-    let n = 64;
-    for i in 0..=n {
-        let a = i as f32 / n as f32 * TAU;
-        malla.colored_vertex(c + Vec2::angled(a) * radio, sombra);
-    }
-    for i in 0..n {
-        malla.add_triangle(0, 1 + i, 2 + i);
-    }
+    let hasta = desde + Vec2::new(largo, 0.0);
+    let medio = Vec2::new(0.0, grueso / 2.0);
+    malla.colored_vertex(desde - medio, Color32::TRANSPARENT);
+    malla.colored_vertex(hasta - medio, tono);
+    malla.colored_vertex(hasta + medio, tono);
+    malla.colored_vertex(desde + medio, Color32::TRANSPARENT);
+    malla.add_triangle(0, 1, 2);
+    malla.add_triangle(0, 2, 3);
     p.add(malla);
-}
-
-/// Un anillo inclinado `grados`: la mitad de atrás se dibuja antes del planeta y la de adelante después.
-fn anillo(p: &Painter, c: Pos2, radio: f32, tono: Color32, grados: f32, adelante: bool) {
-    let giro = grados.to_radians();
-    let (ancho, alto) = (radio * 1.9, radio * 0.42);
-    let desde = if adelante { 0.0 } else { TAU / 2.0 };
-    let puntos: Vec<Pos2> = (0..=32)
-        .map(|i| {
-            let a = desde + i as f32 / 32.0 * TAU / 2.0;
-            let (x, y) = (a.cos() * ancho, a.sin() * alto);
-            c + Vec2::new(x * giro.cos() - y * giro.sin(), x * giro.sin() + y * giro.cos())
-        })
-        .collect();
-    p.add(Shape::line(puntos, Stroke::new((radio * 0.16).max(2.0), tono.gamma_multiply(if adelante { 0.95 } else { 0.6 }))));
 }
 
 /// Un brillo redondo que se desvanece hacia afuera.

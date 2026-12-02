@@ -95,6 +95,8 @@ const RESTAURAR: &str = "--restaurar";
 const REINICIAR: &str = "--reiniciar";
 /// Ícono de la app, generado desde desktop/zykro.svg con `rsvg-convert -w 256 -h 256`.
 const ICONO_PNG: &[u8] = include_bytes!("../assets/icono.png");
+/// El mismo sin el cuadro oscuro de fondo (para la pantalla de carga): el SVG sin su `<rect>`.
+const ICONO_SIN_FONDO_PNG: &[u8] = include_bytes!("../assets/icono-sin-fondo.png");
 
 fn main() -> eframe::Result {
     // Desde el acceso directo de una app (`--abrir paquete`): si ZYKRO ya está abierto, solo se abre
@@ -270,6 +272,7 @@ fn segundos() -> f64 {
 struct Zykro {
     /// Ícono de la app (barra de título y pantalla de carga).
     logo: egui::TextureHandle,
+    logo_carga: egui::TextureHandle,
     estado: android::EstadoCompartido,
     video: video::Compartido,
     pantalla: textura::Pantalla,
@@ -303,6 +306,8 @@ struct Zykro {
     rect_imagen: Rect,
     /// Respaldo que la ventana nueva tiene que restaurar al reabrirse.
     restaurar: Option<PathBuf>,
+    /// Desinstalar al salir; el valor dice si también se borran los datos.
+    desinstalar: Option<bool>,
     /// Lo que falta de un paso de la rueda (los touchpads mandan fracciones).
     rueda_acumulada: f32,
     /// Panel de notificaciones al estilo de Android 4 (se baja desde el borde de arriba).
@@ -380,6 +385,7 @@ impl Zykro {
         egui_phosphor::add_to_fonts(&mut fuentes, egui_phosphor::Variant::Regular);
         cc.egui_ctx.set_fonts(fuentes);
         cc.egui_ctx.set_visuals(visuales());
+        ajustes::vigilar_actualizaciones(cc.egui_ctx.clone());
 
         // Reabierto tras cambiar la configuración de Android: lo primero es recrearlo con ella.
         let aplicar = std::env::args().any(|a| a == APLICAR_ANDROID);
@@ -412,13 +418,16 @@ impl Zykro {
         let raton_listo = Arc::new(AtomicBool::new(false));
         raton::iniciar(motor.clone(), raton_directo.clone(), raton_listo.clone());
         let _ = gamepad::MOTOR.set(motor.clone());
-        let logo = {
-            let (rgba, w, h) = decodificar_png(ICONO_PNG);
+        let textura_png = |nombre: &str, png: &[u8]| {
+            let (rgba, w, h) = decodificar_png(png);
             let imagen = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-            cc.egui_ctx.load_texture("logo", imagen, TextureOptions::LINEAR)
+            cc.egui_ctx.load_texture(nombre, imagen, TextureOptions::LINEAR)
         };
+        let logo = textura_png("logo", ICONO_PNG);
+        let logo_carga = textura_png("logo-carga", ICONO_SIN_FONDO_PNG);
         Zykro {
             logo,
+            logo_carga,
             estado,
             video,
             pantalla: textura::Pantalla::new(),
@@ -440,6 +449,7 @@ impl Zykro {
             app_anterior: None,
             rect_imagen: Rect::NOTHING,
             restaurar: None,
+            desinstalar: None,
             rueda_acumulada: 0.0,
             panel: panel::Panel::default(),
             motor,
@@ -927,6 +937,8 @@ impl Zykro {
                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
                     }
                     self.app_anterior = Some(app.clone());
+                    let al_frente = app.clone();
+                    std::thread::spawn(move || android::proteger_inicio(&al_frente));
                     self.cursor_de_punteria = false;
                     self.inteligente = inteligente::Detector::default();
                 }
@@ -1242,6 +1254,15 @@ impl Zykro {
                         if icono(ui, ic::GEAR, &self.ayuda("Configuración", atajos::Accion::Configuracion), t, FONDO_HOVER).clicked() {
                             self.abrir_ajustes();
                         }
+                        if ajustes::HAY_ACTUALIZACION.load(Ordering::Relaxed) {
+                            let aviso = icono(ui, ic::DOWNLOAD_SIMPLE, "Hay una actualización de ZYKRO", t, FONDO_HOVER);
+                            // Un punto de color para que se note.
+                            ui.painter().circle_filled(aviso.rect.center() + Vec2::new(8.0, -7.0), 3.5, ACENTO);
+                            if aviso.clicked() {
+                                self.abrir_ajustes();
+                                self.ajustes.mostrar_actualizacion();
+                            }
+                        }
                     });
                 });
             });
@@ -1314,7 +1335,7 @@ impl Zykro {
                     mensaje: s.mensaje.clone(),
                     error: s.error,
                     sobre_video: self.cuadro.is_some(),
-                    logo: self.logo.id(),
+                    logo: self.logo_carga.id(),
                 };
                 (w as f32, h as f32, carga)
             };
@@ -1743,6 +1764,13 @@ impl eframe::App for Zykro {
             self.cierre_confirmado = true;
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
+        // Desinstalar: ZYKRO se cierra y, al salir, deja andando el desinstalador.
+        if let Some(borrar) = self.ajustes.desinstalar.take() {
+            self.desinstalar = Some(borrar);
+            self.reabrir = false;
+            self.cierre_confirmado = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
         self.cursor_propio(ctx);
     }
 
@@ -1755,6 +1783,9 @@ impl eframe::App for Zykro {
             reabrir(self.restaurar.as_deref(), self.reiniciar_android);
         } else {
             android::apagar();
+        }
+        if let Some(borrar) = self.desinstalar {
+            desinstalar(borrar);
         }
     }
 }
@@ -1924,6 +1955,23 @@ fn reabrir(restaurar: Option<&std::path::Path>, reiniciar: bool) {
     let mut orden = reinicio::comando(&exe, restaurar, reiniciar);
     if let Err(e) = orden.process_group(0).spawn() {
         avisar_error_reapertura(&format!("No se pudo volver a abrir {}: {e}", exe.display()));
+    }
+}
+
+/// El desinstalador, que va dentro del programa: así funciona aunque ya no esté el repositorio.
+const DESINSTALADOR: &str = include_str!("../../desinstalar.sh");
+
+/// Lo deja andando aparte; espera a que este proceso termine antes de quitar nada.
+fn desinstalar(borrar_datos: bool) {
+    use std::os::unix::process::CommandExt;
+    let mut orden = Command::new("sh");
+    orden.args(["-c", DESINSTALADOR, "zykro-desinstalar", "--si", "--esperar", &std::process::id().to_string()]);
+    if borrar_datos {
+        orden.arg("--borrar-datos");
+    }
+    orden.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Err(e) = orden.process_group(0).spawn() {
+        let _ = Command::new("notify-send").args(["ZYKRO: no se pudo desinstalar", &e.to_string()]).status();
     }
 }
 

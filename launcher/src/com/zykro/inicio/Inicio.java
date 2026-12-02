@@ -36,6 +36,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -62,15 +63,19 @@ import java.nio.file.Files;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Pantalla de inicio de ZYKRO, al estilo de BlueStacks 5: buscador arriba, tus apps y juegos juntos y
- * las del sistema en una carpeta. Mantener presionado un espacio vacío abre la ventana de fondos de
- * pantalla de ZYKRO.
+ * Pantalla de inicio de ZYKRO: buscador arriba, tus apps y juegos juntos y las del sistema en una
+ * carpeta. Los íconos se mueven y se juntan en carpetas manteniéndolos presionados ({@link Arrastre}).
+ * Mantener presionado un espacio vacío abre la ventana de fondos de pantalla de ZYKRO.
  */
 public class Inicio extends Activity implements TextWatcher {
     // Colores de ZYKRO (los mismos de su ventana).
@@ -114,6 +119,16 @@ public class Inicio extends Activity implements TextWatcher {
     private LinearLayout contenido;
     private EditText buscador;
     private View carpetaAbierta;
+    /** El panel y el nombre editable de la carpeta del usuario que está abierta. */
+    private View panelAbierto;
+    private EditText nombreCarpeta;
+    private Orden.Carpeta carpetaEditada;
+    private Orden orden;
+    private final Map<String, App> porClave = new HashMap<>();
+    /** La rejilla de «Mis apps» que se está viendo y si tiene al final la carpeta del sistema. */
+    private Mosaico misApps;
+    private boolean conSistema;
+    private Arrastre arrastre;
     private BroadcastReceiver cambios;
 
     @Override
@@ -123,6 +138,8 @@ public class Inicio extends Activity implements TextWatcher {
 
         activa = this;
         raiz = new FrameLayout(this);
+        arrastre = new Arrastre(this, raiz);
+        orden = Orden.leer(getSharedPreferences("inicio", MODE_PRIVATE).getString("orden", null));
         raiz.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {FONDO_ARRIBA, FONDO_ABAJO}));
         // El fondo elegido, si hay, con un velo oscuro para que los nombres se lean sobre cualquier imagen.
         imagenFondo = new ImageView(this);
@@ -194,7 +211,8 @@ public class Inicio extends Activity implements TextWatcher {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        cerrarCarpeta();
+        arrastre.cancelar();
+        quitarCarpeta();
         if (buscador.length() > 0) {
             buscador.setText("");
         }
@@ -235,6 +253,10 @@ public class Inicio extends Activity implements TextWatcher {
 
         @Override
         public void onReceive(Context contexto, Intent intent) {
+            // Al actualizarse una app primero «se quita»: sin esto perdería su lugar.
+            if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction()) && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                return;
+            }
             inicio.cargar();
         }
     }
@@ -289,6 +311,11 @@ public class Inicio extends Activity implements TextWatcher {
             PackageManager pm = getPackageManager();
             Intent abrir = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             List<App> nuevas = new ArrayList<>();
+            // Otras pantallas de inicio no se muestran: la de ZYKRO es la única.
+            Set<String> inicios = new HashSet<>();
+            for (ResolveInfo ri : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)) {
+                inicios.add(ri.activityInfo.packageName);
+            }
             for (ResolveInfo ri : pm.queryIntentActivities(abrir, 0)) {
                 ActivityInfo actividad = ri.activityInfo;
                 if (actividad.packageName.equals(getPackageName())) {
@@ -300,6 +327,9 @@ public class Inicio extends Activity implements TextWatcher {
                 a.actividad = new ComponentName(actividad.packageName, actividad.name);
                 a.nombre = String.valueOf(ri.loadLabel(pm));
                 a.sistema = (info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+                if (!a.sistema && inicios.contains(a.paquete)) {
+                    continue;
+                }
                 a.icono = Iconos.dibujar(ri.loadIcon(pm), lado);
                 nuevas.add(a);
             }
@@ -359,6 +389,8 @@ public class Inicio extends Activity implements TextWatcher {
 
     /** Arma el contenido: los resultados de la búsqueda, o tus apps y la carpeta del sistema. */
     private void mostrar() {
+        arrastre.cancelar();
+        misApps = null;
         contenido.removeAllViews();
         String buscado = buscador.getText().toString().trim();
         if (!buscado.isEmpty()) {
@@ -378,18 +410,152 @@ public class Inicio extends Activity implements TextWatcher {
             return;
         }
 
-        // Juegos y apps van juntos; solo las del sistema (que no se pueden desinstalar) van en la carpeta.
-        List<App> propias = new ArrayList<>();
+        // Juegos y apps van juntos, como los haya acomodado el usuario; solo las del sistema (que no se
+        // pueden desinstalar) van en su carpeta, al final.
+        List<String> propias = new ArrayList<>();
         List<App> sistema = new ArrayList<>();
+        porClave.clear();
         for (App a : apps) {
-            (a.sistema ? sistema : propias).add(a);
+            if (a.sistema) {
+                sistema.add(a);
+            } else {
+                String clave = a.actividad.flattenToString();
+                propias.add(clave);
+                porClave.put(clave, a);
+            }
+        }
+        // Mientras no se han leído las apps no se toca lo guardado.
+        if (!apps.isEmpty()) {
+            orden.conciliar(propias);
         }
         titulo("Mis apps");
-        Mosaico deApps = mosaico(propias);
-        if (!sistema.isEmpty()) {
-            deApps.addView(carpeta("Sistema", "Apps del sistema", sistema));
+        Mosaico deApps = new Mosaico(this, px(4));
+        for (Object e : orden.elementos) {
+            View v = vistaDe(e, deApps);
+            if (v != null) {
+                deApps.addView(v);
+            }
         }
+        conSistema = !sistema.isEmpty();
+        if (conSistema) {
+            deApps.addView(carpeta("Sistema", "Apps del sistema", sistema, null));
+        }
+        misApps = deApps;
         contenido.addView(deApps, new LinearLayout.LayoutParams(MATCH, WRAP));
+    }
+
+    /** El ícono (app o carpeta) de un elemento de «Mis apps», o {@code null} si la app ya no está. */
+    private View vistaDe(Object e, Mosaico en) {
+        View v;
+        if (e instanceof Orden.Carpeta) {
+            Orden.Carpeta c = (Orden.Carpeta) e;
+            v = carpeta(c.nombre, c.nombre, appsDe(c), c);
+        } else if (porClave.containsKey(e)) {
+            v = ficha(porClave.get(e));
+        } else {
+            return null;
+        }
+        v.setTag(e);
+        movible(v, en);
+        return v;
+    }
+
+    private List<App> appsDe(Orden.Carpeta c) {
+        List<App> dentro = new ArrayList<>();
+        for (String clave : c.apps) {
+            App a = porClave.get(clave);
+            if (a != null) {
+                dentro.add(a);
+            }
+        }
+        return dentro;
+    }
+
+    private void movible(View v, Mosaico en) {
+        v.setOnTouchListener(arrastre);
+        v.setOnLongClickListener(vista -> arrastre.empezar(vista, en, null));
+    }
+
+    private void guardarOrden() {
+        getSharedPreferences("inicio", MODE_PRIVATE).edit().putString("orden", orden.aJson()).apply();
+    }
+
+    // Lo que decide el arrastre -----------------------------------------------------------------
+
+    boolean puedenJuntarse(View arrastrada, View destino) {
+        return arrastrada.getTag() instanceof String && destino.getTag() != null;
+    }
+
+    /** La última posición a la que se puede mover un ícono (antes de la carpeta del sistema). */
+    int ultimaPosicion() {
+        return misApps == null ? 0 : misApps.getChildCount() - (conSistema ? 2 : 1);
+    }
+
+    void juntar(View arrastrada, View destino) {
+        if (misApps == null || !(arrastrada.getTag() instanceof String) || destino.getTag() == null) {
+            return;
+        }
+        String app = (String) arrastrada.getTag();
+        orden.juntar(app, destino.getTag());
+        guardarOrden();
+        Object nuevo = null;
+        for (Object e : orden.elementos) {
+            if (e instanceof Orden.Carpeta && ((Orden.Carpeta) e).apps.contains(app)) {
+                nuevo = e;
+                break;
+            }
+        }
+        View vista = nuevo == null ? null : vistaDe(nuevo, misApps);
+        if (vista == null) {
+            mostrar();
+            return;
+        }
+        // Solo cambian esos dos íconos: la carpeta aparece en su sitio y los demás se deslizan.
+        int lugar = misApps.posicion(destino) - (misApps.posicion(arrastrada) < misApps.posicion(destino) ? 1 : 0);
+        misApps.removeView(arrastrada);
+        misApps.removeView(destino);
+        misApps.addView(vista);
+        misApps.mover(vista, lugar);
+        misApps.deslizar();
+        vista.setScaleX(1.18f);
+        vista.setScaleY(1.18f);
+        vista.setAlpha(0.2f);
+        vista.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(340)
+                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+    }
+
+    void acomodar(View v, int indice) {
+        orden.mover(v.getTag(), indice);
+        guardarOrden();
+    }
+
+    /** Se soltó fuera del panel una app de la carpeta abierta. */
+    void sacarDeCarpeta(View v) {
+        Orden.Carpeta c = carpetaEditada;
+        if (c != null && v.getTag() instanceof String) {
+            cerrarCarpeta();
+            orden.sacar(c, (String) v.getTag());
+            guardarOrden();
+            mostrar();
+        }
+    }
+
+    /** El menú de un ícono que se levantó y se soltó sin moverlo. */
+    void menuDe(View v) {
+        Object e = v.getTag();
+        if (e instanceof Orden.Carpeta) {
+            PopupMenu menu = new PopupMenu(this, v);
+            menu.getMenu().add("Deshacer carpeta");
+            menu.setOnMenuItemClickListener(opcion -> {
+                orden.deshacer((Orden.Carpeta) e);
+                guardarOrden();
+                mostrar();
+                return true;
+            });
+            menu.show();
+        } else if (porClave.containsKey(e)) {
+            menu(v, porClave.get(e));
+        }
     }
 
     private void abrirApp(App a) {
@@ -530,7 +696,7 @@ public class Inicio extends Activity implements TextWatcher {
     }
 
     /** Carpeta con hasta cuatro íconos en miniatura; al tocarla se abre encima. */
-    private View carpeta(String nombre, String titulo, List<App> dentro) {
+    private View carpeta(String nombre, String titulo, List<App> dentro, Orden.Carpeta propia) {
         int lado = px(46);
         LinearLayout f = base();
         GridLayout cuadro = new GridLayout(this);
@@ -550,12 +716,12 @@ public class Inicio extends Activity implements TextWatcher {
         f.addView(cuadro, new LinearLayout.LayoutParams(lado, lado));
         f.addView(nombre(nombre), nombreParams());
         f.setContentDescription(nombre);
-        f.setOnClickListener(vista -> abrirCarpeta(titulo, dentro));
+        f.setOnClickListener(vista -> abrirCarpeta(vista, titulo, dentro, propia));
         return f;
     }
 
-    private void abrirCarpeta(String nombre, List<App> dentro) {
-        cerrarCarpeta();
+    private void abrirCarpeta(View desde, String nombre, List<App> dentro, Orden.Carpeta propia) {
+        quitarCarpeta();
         FrameLayout velo = new FrameLayout(this);
         if (Build.VERSION.SDK_INT >= 31 && raiz.isHardwareAccelerated() && raiz.getWidth() > 0 && raiz.getHeight() > 0) {
             Bitmap fondoCarpeta = Bitmap.createBitmap(Math.max(1, raiz.getWidth() / 4), Math.max(1, raiz.getHeight() / 4), Bitmap.Config.ARGB_8888);
@@ -587,7 +753,26 @@ public class Inicio extends Activity implements TextWatcher {
         LinearLayout.LayoutParams marcaParams = new LinearLayout.LayoutParams(px(3), px(22));
         marcaParams.rightMargin = px(12);
         encabezado.addView(marca, marcaParams);
-        encabezado.addView(texto(nombre, 16, TEXTO, true), new LinearLayout.LayoutParams(0, WRAP, 1));
+        if (propia == null) {
+            encabezado.addView(texto(nombre, 16, TEXTO, true), new LinearLayout.LayoutParams(0, WRAP, 1));
+        } else {
+            // El nombre de las carpetas del usuario se edita tocándolo.
+            nombreCarpeta = new EditText(this);
+            nombreCarpeta.setText(propia.nombre);
+            nombreCarpeta.setTextColor(TEXTO);
+            nombreCarpeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            nombreCarpeta.setTypeface(Typeface.DEFAULT_BOLD);
+            nombreCarpeta.setSingleLine(true);
+            nombreCarpeta.setBackground(null);
+            nombreCarpeta.setPadding(0, 0, 0, 0);
+            nombreCarpeta.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            nombreCarpeta.setOnEditorActionListener((vista, accion, evento) -> {
+                cerrarCarpeta();
+                return true;
+            });
+            encabezado.addView(nombreCarpeta, new LinearLayout.LayoutParams(0, WRAP, 1));
+        }
+        carpetaEditada = propia;
         TextView cerrar = texto("×", 22, TEXTO, false);
         cerrar.setGravity(Gravity.CENTER);
         cerrar.setContentDescription("Cerrar carpeta");
@@ -604,7 +789,16 @@ public class Inicio extends Activity implements TextWatcher {
         lp.topMargin = px(18);
         ScrollView listado = new ScrollView(this);
         listado.setFillViewport(false);
-        listado.addView(mosaico(dentro));
+        Mosaico interior = mosaico(dentro);
+        if (propia != null) {
+            for (int i = 0; i < dentro.size(); i++) {
+                View hijo = interior.getChildAt(i);
+                hijo.setTag(dentro.get(i).actividad.flattenToString());
+                hijo.setOnTouchListener(arrastre);
+                hijo.setOnLongClickListener(vista -> arrastre.empezar(vista, null, panel));
+            }
+        }
+        listado.addView(interior);
         panel.addView(listado, lp);
 
         int anchoPanel = Math.min(px(420), Math.max(px(100), raiz.getWidth() - px(40)));
@@ -613,13 +807,71 @@ public class Inicio extends Activity implements TextWatcher {
         velo.addView(panel, new FrameLayout.LayoutParams(anchoPanel, panel.getMeasuredHeight(), Gravity.CENTER));
         raiz.addView(velo, new FrameLayout.LayoutParams(MATCH, MATCH));
         carpetaAbierta = velo;
+        panelAbierto = panel;
+
+        // Aparece creciendo desde su ícono.
+        int[] icono = new int[2], pantalla = new int[2];
+        desde.getLocationOnScreen(icono);
+        raiz.getLocationOnScreen(pantalla);
+        float dx = icono[0] - pantalla[0] + desde.getWidth() / 2f - raiz.getWidth() / 2f;
+        float dy = icono[1] - pantalla[1] + desde.getHeight() / 2f - raiz.getHeight() / 2f;
+        velo.setAlpha(0f);
+        velo.animate().alpha(1f).setDuration(220);
+        panel.setTranslationX(dx * 0.45f);
+        panel.setTranslationY(dy * 0.45f);
+        panel.setScaleX(0.72f);
+        panel.setScaleY(0.72f);
+        panel.animate().translationX(0).translationY(0).scaleX(1f).scaleY(1f).setDuration(320)
+                .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
     }
 
+    /** Cierra la carpeta abierta con su animación. */
     private void cerrarCarpeta() {
-        if (carpetaAbierta != null) {
-            raiz.removeView(carpetaAbierta);
-            carpetaAbierta = null;
+        View velo = carpetaAbierta;
+        View panel = panelAbierto;
+        if (velo == null) {
+            return;
         }
+        boolean renombrada = soltarCarpeta();
+        ocultarTeclado();
+        if (panel != null) {
+            panel.animate().scaleX(0.88f).scaleY(0.88f).setDuration(170);
+        }
+        velo.animate().alpha(0f).setDuration(170).withEndAction(() -> raiz.removeView(velo));
+        if (renombrada) {
+            mostrar();
+        }
+    }
+
+    /** La quita sin animación (al abrir otra o volver a Inicio). */
+    private void quitarCarpeta() {
+        View velo = carpetaAbierta;
+        if (velo != null) {
+            boolean renombrada = soltarCarpeta();
+            raiz.removeView(velo);
+            if (renombrada) {
+                mostrar();
+            }
+        }
+    }
+
+    /** Deja de tenerla por abierta y guarda su nombre. Devuelve si cambió. */
+    private boolean soltarCarpeta() {
+        arrastre.cancelar();
+        boolean renombrada = false;
+        if (carpetaEditada != null && nombreCarpeta != null) {
+            String nuevo = nombreCarpeta.getText().toString().trim();
+            if (!nuevo.isEmpty() && !nuevo.equals(carpetaEditada.nombre)) {
+                carpetaEditada.nombre = nuevo;
+                guardarOrden();
+                renombrada = true;
+            }
+        }
+        carpetaAbierta = null;
+        panelAbierto = null;
+        carpetaEditada = null;
+        nombreCarpeta = null;
+        return renombrada;
     }
 
     private LinearLayout base() {
