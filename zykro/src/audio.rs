@@ -88,6 +88,12 @@ pub fn iniciar() {
             eprintln!("[audio] No se pudo abrir la salida primaria de Android: {e}");
         }
     }).expect("no se pudo crear el hilo de salida primaria");
+    // La captura REMOTE_SUBMIX entrega el sonido en bloques de 21 ms: los juegos que llevan su ritmo
+    // por el sonido (emuladores de consolas) bajaban a 47 FPS. Sin ella, todo sale por la salida
+    // primaria (bloques de 10 ms). Queda a mano para comparar.
+    if std::env::var_os("ZYKRO_AUDIO_SUBMIX").is_none() {
+        return;
+    }
     thread::Builder::new()
         .name("zykro-audio".into())
         .spawn(|| {
@@ -105,8 +111,7 @@ pub fn iniciar() {
         .expect("no se pudo crear el hilo de audio");
 }
 
-/// Android enruta los juegos y las conversaciones a la salida primaria durante el chat de voz.
-/// El HAL la envía por esta conexión. Los demás sonidos siguen llegando por REMOTE_SUBMIX.
+/// El sonido de Android: el HAL manda por esta conexión lo que sale por la salida primaria.
 fn servir_primario() -> io::Result<()> {
     let ruta = Path::new(PRIMARIO);
     std::fs::create_dir_all(ruta.parent().unwrap())?;
@@ -149,6 +154,8 @@ fn recibir_primario(mut cliente: UnixStream) -> io::Result<()> {
     let mut dispositivo = SALIDA.lock().unwrap().clone();
     let mut salida = abrir_salida(&formato).map_err(io::Error::other)?;
     let mut bloque = Vec::new();
+    // Cada 10 s, si hubo cortes, se anota en el registro cuánto sonido llegó.
+    let (mut desde, mut cuadros, mut tirados, mut hueco, mut antes) = (Instant::now(), 0u64, 0u32, Duration::ZERO, Instant::now());
     loop {
         let mut cantidad = [0u8; 4];
         cliente.read_exact(&mut cantidad)?;
@@ -158,12 +165,27 @@ fn recibir_primario(mut cliente: UnixStream) -> io::Result<()> {
         }
         bloque.resize(bytes, 0);
         cliente.read_exact(&mut bloque)?;
+        hueco = hueco.max(antes.elapsed());
+        antes = Instant::now();
+        cuadros += (bytes / (canales as usize * 2)) as u64;
+        if desde.elapsed() >= Duration::from_secs(10) {
+            if tirados > 0 || hueco > Duration::from_millis(BUFER_MS.into()) {
+                eprintln!(
+                    "[audio] {:.2} s de sonido en {:.2} s, {tirados} bloques tirados, hueco máx. {} ms",
+                    cuadros as f64 / frecuencia as f64,
+                    desde.elapsed().as_secs_f64(),
+                    hueco.as_millis()
+                );
+            }
+            (desde, cuadros, tirados, hueco) = (Instant::now(), 0, 0, Duration::ZERO);
+        }
         let actual = SALIDA.lock().unwrap().clone();
         if actual != dispositivo {
             salida = abrir_salida(&formato).map_err(io::Error::other)?;
             dispositivo = actual;
         }
         if SILENCIO.load(Ordering::Relaxed) || salida.get_latency().is_ok_and(|l| l.0 > RETRASO_MAX_MS * 1000) {
+            tirados += 1;
             continue;
         }
         salida.write(&bloque).map_err(io::Error::other)?;
