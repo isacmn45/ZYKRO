@@ -36,11 +36,20 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
   mouse (la curva de Windows), mirar alrededor y cuándo el dedo vuelve a empezar al salirse de la
   pantalla. Android no predice los toques (con los del mouse, la mira temblaba al frenar). `` ` ``
   suspende o activa la puntería.
+- **Pantalla inteligente** (activada, como el esquema «Smart» de BlueStacks): en Free Fire la puntería
+  se pausa sola al abrir la mochila, los ajustes o el mapa, y vuelve al regresar al combate; la tecla de
+  la puntería manda sobre la detección. Reconoce el HUD por unas zonas de la pantalla tomadas del campo
+  de entrenamiento en español con el HUD de fábrica del autor; en otros modos, idiomas o posiciones del
+  HUD está sin probar y se puede desactivar en los ajustes de la puntería.
+- **Proteger el movimiento** (opcional, desactivado): vuelve a poner el dedo de la cámara cuando queda
+  donde el juego puede tomarlo por el joystick. En las pruebas hizo que la cámara se sintiera trabada.
 - **Sonido** de Android y micrófono de la laptop para el chat de voz. En Configuración › Dispositivos
   se elige la entrada o se desactiva. La laptop captura mientras Android usa el micrófono.
 - **Configuración con las secciones de BlueStacks 5**, solo con lo que de verdad funciona aquí:
   - *Rendimiento:* modos (perfil de energía, prioridad de Android y una velocidad mínima para la GPU
-    Intel, que evita los tirones; en AMD, Ultra la deja al máximo), núcleos para Android y FPS
+    Intel, que evita los tirones; en AMD, Ultra la deja al máximo; y en Rendimiento y Ultra, con el
+    cargador conectado, sube el límite de energía de la CPU al máximo de la placa y al cerrar lo
+    devuelve), núcleos para Android y FPS
     (hasta 240).
   - *Pantalla:* orientación, resolución y DPI (también personalizados), tamaño de la interfaz de
     ZYKRO y un cursor propio, grande y visible sobre cualquier juego.
@@ -60,6 +69,9 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
 
   No están la cámara ni el micrófono (este Android no los tiene) ni la memoria (Android comparte la de
   la laptop).
+- **Imagen inmediata** (opcional, Configuración › Pantalla): en pantalla completa cada cuadro sale sin
+  esperar el refresco del monitor, con menos retraso y sin cuadros perdidos; puede verse una línea de
+  corte.
 - **Pantalla completa** con FPS y temperatura en una esquina; la ventana mantiene la proporción de la
   imagen al cambiar de tamaño. La pantalla de carga es un cielo con planetas, como la de BlueStacks.
 - **Pantalla de inicio propia**, al estilo de BlueStacks 5 y compacta: buscador, tus apps y juegos, y
@@ -115,8 +127,9 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
 
 **El instalador prepara las dependencias:** compilador C, bibliotecas gráficas y de sonido, Rust
 1.95 o superior, Docker y las utilidades de ZYKRO. Configura los grupos `docker` e `input` y los
-permisos del ratón y los mandos. Conserva PulseAudio o PipeWire si el escritorio ya tiene sonido;
-si no, instala PipeWire. No necesitas SwagPlayer, Java ni el SDK de Android para instalar ZYKRO.
+permisos del ratón, los mandos y los modos de rendimiento (GPU y límite de energía), así que al jugar
+ZYKRO no pide contraseña. Conserva PulseAudio o PipeWire si el escritorio ya tiene sonido; si no,
+instala PipeWire. No necesitas SwagPlayer, Java ni el SDK de Android para instalar ZYKRO.
 
 ## Instalar
 

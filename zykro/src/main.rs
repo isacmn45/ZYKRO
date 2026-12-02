@@ -13,9 +13,12 @@ mod config;
 mod datos;
 mod control;
 mod curva;
+mod diagnostico;
 mod editor;
 mod fondos;
 mod gamepad;
+mod inteligente;
+mod inteligente_firmas;
 mod mapeo;
 mod menu;
 mod microfono;
@@ -272,6 +275,8 @@ struct Zykro {
     pantalla: textura::Pantalla,
     /// Último cuadro mostrado (para las capturas de pantalla).
     cuadro: Option<video::Cuadro>,
+    /// «Pantalla inteligente»: si el juego muestra un menú (`inteligente.rs`).
+    inteligente: inteligente::Detector,
     /// Refrescos seguidos mostrando el cuadro con uno de retraso (ver `actualizar_textura`).
     atrasados: u32,
     lateral: bool,
@@ -395,6 +400,7 @@ impl Zykro {
         android::iniciar(cc.egui_ctx.clone(), estado.clone(), video.clone());
         android::vigilar_texto(cc.egui_ctx.clone(), estado.clone());
         android::vigilar_peticiones(cc.egui_ctx.clone(), estado.clone());
+        diagnostico::iniciar();
         audio::iniciar();
         microfono::iniciar();
         gamepad::iniciar();
@@ -417,6 +423,7 @@ impl Zykro {
             video,
             pantalla: textura::Pantalla::new(),
             cuadro: None,
+            inteligente: inteligente::Detector::default(),
             atrasados: 0,
             lateral: true,
             tocando: None,
@@ -885,6 +892,29 @@ impl Zykro {
         }
     }
 
+    /// «Pantalla inteligente»: mira la imagen de Android unas 10 veces por segundo y dice si hay un menú
+    /// encima del juego (`None` = todavía no toca mirar).
+    fn mirar_pantalla(&mut self) -> Option<bool> {
+        let (paquete, activada, anulada) = {
+            let mut motor = self.motor();
+            (motor.paquete.clone(), motor.inteligente_activada(), motor.tomar_anulacion_pantalla())
+        };
+        if anulada {
+            self.inteligente.anular();
+            return Some(false);
+        }
+        if !activada {
+            self.inteligente = inteligente::Detector::default();
+            return Some(false);
+        }
+        let ahora = Instant::now();
+        if !self.inteligente.toca(ahora) {
+            return None;
+        }
+        let cuadro = self.cuadro.as_ref()?;
+        Some(self.inteligente.mirar(ahora, &cuadro.buffer, &paquete))
+    }
+
     /// Decide si el mapeo está activo, bloquea el cursor en modo puntería y corre los temporizadores.
     fn actualizar_mapeo(&mut self, ctx: &egui::Context) {
         let (w, h) = self.dimensiones();
@@ -898,6 +928,7 @@ impl Zykro {
                     }
                     self.app_anterior = Some(app.clone());
                     self.cursor_de_punteria = false;
+                    self.inteligente = inteligente::Detector::default();
                 }
                 self.motor().cambiar_app(&app, control.as_ref(), w, h);
                 // Miniatura de la app al frente para el selector de apps abiertas.
@@ -910,6 +941,7 @@ impl Zykro {
         }
         let escribiendo = self.estado.lock().unwrap().escribiendo;
         let enfocada = ctx.input(|i| i.focused);
+        let menu = self.mirar_pantalla();
         let mut motor = self.motor.lock().unwrap();
         motor.fijar_salida(control.clone(), w, h);
         let activo = motor.mapa.is_some()
@@ -924,6 +956,9 @@ impl Zykro {
             && !self.confirmar_cierre
             && !self.recientes.abierto()
             && enfocada;
+        if let (true, Some(en_menu), Some(c)) = (activo, menu, &control) {
+            motor.pantalla_de_menu(en_menu, c, w, h);
+        }
         // Antes de soltar los dedos: que el hilo del mando no los vuelva a poner.
         gamepad::MAPEO.store(activo, Ordering::Relaxed);
         if self.mapeo_activo && !activo {
@@ -1606,6 +1641,7 @@ impl eframe::App for Zykro {
         self.contar_fps();
 
         let pantalla_completa = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        ritmo::imagen_inmediata(pantalla_completa && self.estado.lock().unwrap().config.imagen_inmediata);
         let en_borde = self.orillas(ctx);
         self.ajustar_proporcion(ctx);
         self.actualizar_mapeo(ctx);

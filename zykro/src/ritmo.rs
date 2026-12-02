@@ -7,15 +7,25 @@
 //! que se le mandó, para no tapar un cuadro de video que todavía no salió en pantalla y para no
 //! redibujar mil veces por segundo al mover el mouse. Eso lo dice el aviso `wl_surface.frame` que se
 //! pide con cada cuadro.
+//!
+//! «Imagen inmediata» (pantalla completa): se le dice a KWin que esta ventana prefiere salir sin
+//! esperar el refresco del monitor (`wp_tearing_control`). Android (60 Hz) y la pantalla (60.02 Hz
+//! aquí) no van sincronizados y por rachas dos cuadros caían en el mismo refresco: uno no se veía.
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use wayland_client::backend::{Backend, ObjectId};
+use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
+use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
+use wayland_protocols::wp::presentation_time::client::wp_presentation::WpPresentation;
+use wayland_protocols::wp::presentation_time::client::wp_presentation_feedback::{self, WpPresentationFeedback};
+use wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_manager_v1::WpTearingControlManagerV1;
+use wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_v1::{PresentationHint, WpTearingControlV1};
 
 /// Si KWin no avisa en este tiempo (ventana minimizada o tapada), el cuadro se da por visto.
 const ESPERA_MAX: Duration = Duration::from_millis(40);
@@ -57,6 +67,13 @@ struct Medida {
     irregulares_servidor: u32,
     dibujo_total: Duration,
     dibujo_max: Duration,
+    /// Lo que KWin dice de cada cuadro de video (`wp_presentation`): si salió en pantalla, si fue sin
+    /// esperar el refresco y cuánto tardó desde que se entregó.
+    en_pantalla: u32,
+    no_salieron: u32,
+    sin_esperar: u32,
+    pantalla_total: Duration,
+    pantalla_max: Duration,
 }
 
 impl Medida {
@@ -83,6 +100,11 @@ impl Medida {
             irregulares_servidor: 0,
             dibujo_total: Duration::ZERO,
             dibujo_max: Duration::ZERO,
+            en_pantalla: 0,
+            no_salieron: 0,
+            sin_esperar: 0,
+            pantalla_total: Duration::ZERO,
+            pantalla_max: Duration::ZERO,
         }
     }
 
@@ -124,6 +146,15 @@ impl Medida {
                 self.dibujo_total.as_secs_f64() * 1000.0 / self.entregados.max(1) as f64,
                 self.dibujo_max.as_secs_f64() * 1000.0
             );
+            eprintln!(
+                "[ritmo]   en pantalla {}, sin salir {}, sin esperar el refresco {}, de entregado a pantalla {:.1} ms (máx. {:.1}), imagen inmediata: {}",
+                self.en_pantalla,
+                self.no_salieron,
+                self.sin_esperar,
+                self.pantalla_total.as_secs_f64() * 1000.0 / self.en_pantalla.max(1) as f64,
+                self.pantalla_max.as_secs_f64() * 1000.0,
+                if INMEDIATA.get() { "sí" } else { "no" }
+            );
             let (antes, recibido) = (self.llegada_antes, self.recibido_antes);
             *self = Medida::nueva(self.ultimo);
             self.llegada_antes = antes;
@@ -153,9 +184,56 @@ impl Dispatch<WlCallback, (u64, Option<Instant>)> for Avisos {
     }
 }
 
+impl Dispatch<WlRegistry, GlobalListContents> for Avisos {
+    fn event(_: &mut Self, _: &WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+delegate_noop!(Avisos: WpTearingControlManagerV1);
+delegate_noop!(Avisos: WpTearingControlV1);
+delegate_noop!(Avisos: ignore WpPresentation);
+
+/// El dato es la hora (`CLOCK_MONOTONIC`) en que se entregó el cuadro.
+impl Dispatch<WpPresentationFeedback, Duration> for Avisos {
+    fn event(
+        avisos: &mut Self,
+        _: &WpPresentationFeedback,
+        evento: wp_presentation_feedback::Event,
+        &entregado: &Duration,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(m) = avisos.medida.as_mut() else { return };
+        match evento {
+            wp_presentation_feedback::Event::Presented { tv_sec_hi, tv_sec_lo, tv_nsec, flags, .. } => {
+                let segundos = (u64::from(tv_sec_hi) << 32) | u64::from(tv_sec_lo);
+                let tardo = Duration::new(segundos, tv_nsec).saturating_sub(entregado);
+                m.en_pantalla += 1;
+                m.pantalla_total += tardo;
+                m.pantalla_max = m.pantalla_max.max(tardo);
+                if matches!(flags, WEnum::Value(f) if !f.contains(wp_presentation_feedback::Kind::Vsync)) {
+                    m.sin_esperar += 1;
+                }
+            }
+            wp_presentation_feedback::Event::Discarded => m.no_salieron += 1,
+            _ => {}
+        }
+    }
+}
+
+/// La hora de `CLOCK_MONOTONIC`, la misma con la que KWin dice cuándo salió cada cuadro.
+fn monotonico() -> Duration {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `t` es válida para escribir y CLOCK_MONOTONIC existe siempre en Linux.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
+
 struct Ritmo {
     cola: EventQueue<Avisos>,
     superficie: WlSurface,
+    /// Para pedir que la ventana salga sin esperar el refresco, si el compositor lo permite.
+    desgarro: Option<WpTearingControlV1>,
+    presentacion: Option<WpPresentation>,
     avisos: Avisos,
     /// Último cuadro mandado y cuándo; lo mismo para el último que traía video nuevo.
     serie: u64,
@@ -172,10 +250,20 @@ impl Ritmo {
         let conexion = Connection::from_backend(unsafe { Backend::from_foreign_display(pantalla.display.as_ptr().cast()) });
         let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), ventana.surface.as_ptr().cast()) }.ok()?;
         let superficie = WlSurface::from_id(&conexion, id).ok()?;
+        let (globales, cola) = registry_queue_init::<Avisos>(&conexion).ok()?;
+        let manejador = cola.handle();
+        // Mesa no pide `wp_tearing_control` con EGL: la ventana tiene un solo objeto de estos, este.
+        let desgarro = globales
+            .bind::<WpTearingControlManagerV1, _, _>(&manejador, 1..=1, ())
+            .ok()
+            .map(|g| g.get_tearing_control(&superficie, &manejador, ()));
+        let presentacion = globales.bind::<WpPresentation, _, _>(&manejador, 1..=1, ()).ok();
         let ahora = Instant::now();
         Some(Ritmo {
-            cola: conexion.new_event_queue(),
+            cola,
             superficie,
+            desgarro,
+            presentacion,
             avisos: Avisos {
                 visto: 0,
                 medida: std::env::var_os("ZYKRO_RITMO").map(|_| Medida::nueva(None)),
@@ -200,6 +288,21 @@ thread_local! {
     static APLAZADO: Cell<bool> = const { Cell::new(false) };
     static ESPERAR_VIDEO: Cell<bool> = const { Cell::new(true) };
     static RAFAGA: Cell<bool> = const { Cell::new(false) };
+    static INMEDIATA: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Pide (o deja de pedir) que los cuadros salgan sin esperar el refresco. Cuenta desde el siguiente
+/// cuadro; KWin solo lo hace con la ventana en pantalla completa.
+pub fn imagen_inmediata(activa: bool) {
+    if INMEDIATA.get() == activa {
+        return;
+    }
+    RITMO.with_borrow(|r| {
+        let Some(control) = r.as_ref().and_then(|r| r.desgarro.as_ref()) else { return };
+        control.set_presentation_hint(if activa { PresentationHint::Async } else { PresentationHint::Vsync });
+        INMEDIATA.set(activa);
+        eprintln!("[ventana] imagen inmediata: {}", if activa { "sí" } else { "no" });
+    });
 }
 
 /// Empieza a seguir los cuadros de la ventana (solo la primera vez). Devuelve `false` si no se
@@ -265,6 +368,11 @@ pub fn enviar(tiempos: Option<(Instant, Instant)>) {
         r.serie += 1;
         r.enviado = Instant::now();
         r.superficie.frame(&r.cola.handle(), (r.serie, video.then_some(r.enviado)));
+        if video && r.avisos.medida.is_some() {
+            if let Some(presentacion) = &r.presentacion {
+                presentacion.feedback(&r.superficie, &r.cola.handle(), monotonico());
+            }
+        }
         if video {
             r.serie_video = r.serie;
             r.enviado_video = r.enviado;

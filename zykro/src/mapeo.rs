@@ -113,6 +113,14 @@ pub struct Raton {
     /// La pestaña «Gamepad».
     #[serde(rename = "gamepad", default)]
     pub mando: MandoApuntar,
+    /// «Proteger el movimiento» (de ZYKRO): el dedo de la cámara no se queda donde el juego puede
+    /// tomarlo por el joystick de moverse (ver `Motor::soltar_camara_para_mover`).
+    #[serde(rename = "zykroProtectMovement", default)]
+    pub proteger: bool,
+    /// «Pantalla inteligente» (de ZYKRO, como el esquema Smart de BlueStacks): la puntería se pausa
+    /// sola mientras el juego muestra un menú (ver `inteligente.rs`).
+    #[serde(rename = "zykroSmartScreen", default = "si")]
+    pub inteligente: bool,
     /// `speedRatio*`, `smoothAlpha*`, `velocityCurveK`, `ads*`... van aquí: SwagPlayer no los usa para
     /// mover la cámara, así que ZYKRO tampoco.
     #[serde(flatten)]
@@ -157,6 +165,8 @@ impl Raton {
             mirada_tecla: None,
             mirada_pos: None,
             mando: MandoApuntar::default(),
+            proteger: false,
+            inteligente: true,
             extra,
         }
     }
@@ -1203,6 +1213,26 @@ const ID_MIRADA: u64 = 5;
 /// El ojo de «Mirar alrededor» de la puntería.
 const ID_OJO: u64 = 6;
 const ID_NODO: u64 = 100;
+/// Hasta dónde (en % del ancho) puede ir hacia la izquierda el dedo de la cámara sin que Free Fire lo
+/// tome por el joystick de moverse: ese joystick responde a los dedos de la mitad izquierda, sin
+/// importar dónde empezaron. 55 % como el ajuste «solo derecha» de BlueStacks. Si el ojo de la cámara
+/// no está a la derecha, solo el borde de la pantalla.
+fn limite_izquierdo(ancla_x: f64) -> f64 {
+    if ancla_x >= 65.0 {
+        55.0
+    } else {
+        0.0
+    }
+}
+
+/// Dónde (en % del ancho) vuelve a bajar el dedo de la cámara tras pasar el límite de la izquierda:
+/// cerca de la orilla derecha, para tener todo el ancho por delante.
+const ANCLA_TRAS_IZQUIERDA: f64 = 92.0;
+
+/// Con «Proteger el movimiento»: un dedo de cámara puesto más que esto se vuelve a poner al empezar a
+/// moverse, y uno en riesgo, tras este rato sin mover el mouse.
+const CAMARA_VIEJA: Duration = Duration::from_secs(2);
+const CAMARA_QUIETA: Duration = Duration::from_millis(300);
 /// Bit de `tweaks`: la posición se calcula desde el ancla con el total acumulado y la curva en X.
 const MODO_ABSOLUTO: u32 = 0x4000;
 /// Los demás bits de `tweaks` («Ajustes» de BlueStacks) que ZYKRO hace como BlueStacks 5.22
@@ -1456,6 +1486,10 @@ pub struct Motor {
     apuntando: bool,
     aviso_punteria: Option<String>,
     pausa: bool,
+    /// El juego muestra un menú (la mochila, los ajustes…): la puntería espera (`inteligente.rs`).
+    pausa_pantalla: bool,
+    /// El usuario tocó la puntería a mano: el detector de pantalla tiene que dejar de mandar.
+    anular_pantalla: bool,
     presionadas: HashMap<String, bool>,
     apunte: Option<Apunte>,
     /// Dedo en el botón de disparo mientras se mantiene presionado.
@@ -1497,6 +1531,8 @@ impl Motor {
             apuntando: false,
             aviso_punteria: None,
             pausa: false,
+            pausa_pantalla: false,
+            anular_pantalla: false,
             presionadas: HashMap::new(),
             apunte: None,
             disparo: None,
@@ -1560,8 +1596,35 @@ impl Motor {
         mirando || self.punteria_bloquea_cursor()
     }
 
+    /// La puntería está en pausa: con la tecla de suspender, o porque el juego muestra un menú.
+    fn en_pausa(&self) -> bool {
+        self.pausa || self.pausa_pantalla
+    }
+
+    /// Si el usuario activó o desactivó la puntería a mano desde la última vez (una sola vez).
+    pub fn tomar_anulacion_pantalla(&mut self) -> bool {
+        std::mem::take(&mut self.anular_pantalla)
+    }
+
+    /// «Pantalla inteligente» activada en este juego.
+    pub fn inteligente_activada(&self) -> bool {
+        self.mapa.as_ref().and_then(|m| m.raton.as_ref()).is_some_and(|r| r.inteligente)
+    }
+
+    /// El juego muestra (o dejó de mostrar) un menú: la puntería se pausa y el cursor queda libre.
+    pub fn pantalla_de_menu(&mut self, en_menu: bool, ctl: &Control, w: f32, h: f32) {
+        if self.pausa_pantalla == en_menu {
+            return;
+        }
+        self.pausa_pantalla = en_menu;
+        crate::diagnostico::anotar(format_args!("P {}", en_menu as u8));
+        if en_menu && self.apuntando {
+            self.soltar_apunte(ctl, w, h);
+        }
+    }
+
     pub fn punteria_bloquea_cursor(&self) -> bool {
-        self.apuntando && !self.pausa && self.mapa.as_ref().is_some_and(|m| m.raton.is_some())
+        self.apuntando && !self.en_pausa() && self.mapa.as_ref().is_some_and(|m| m.raton.is_some())
     }
 
     fn mirada_con_teclado(&self, m: &Mirada) -> bool {
@@ -1581,7 +1644,7 @@ impl Motor {
     /// El punto de mira a dibujar, si se está apuntando y lo tiene activado.
     pub fn mira(&self) -> Option<Mira> {
         let raton = self.mapa.as_ref()?.raton.as_ref()?;
-        (self.apuntando && !self.pausa && raton.mira.enabled).then(|| raton.mira.clone())
+        (self.apuntando && !self.en_pausa() && raton.mira.enabled).then(|| raton.mira.clone())
     }
 
     fn tocar(&mut self, ctl: &Control, accion: u8, dedo: u64, x: i32, y: i32, w: f32, h: f32) {
@@ -1620,6 +1683,7 @@ impl Motor {
         self.disparo = None;
         self.pendientes.clear();
         self.pausa = false;
+        self.pausa_pantalla = false;
         self.dpads.clear();
         self.repetidos.clear();
         self.mirada = None;
@@ -1647,6 +1711,7 @@ impl Motor {
         if repeticion {
             return self.presionadas.contains_key(nombre) || nombre == mapa.cambio;
         }
+        crate::diagnostico::anotar(format_args!("K {nombre} {}", presionada as u8));
         if presionada {
             self.presionadas.insert(nombre.to_string(), true);
         } else {
@@ -1676,7 +1741,7 @@ impl Motor {
             // Mirar alrededor dentro de la puntería: mientras se mantiene presionada, el mouse
             // arrastra el ojo en vez de la cámara.
             if r.mirada_tecla.as_deref() == Some(nombre) && r.mirada_pos.is_some() {
-                if self.apuntando && !self.pausa {
+                if self.apuntando && !self.en_pausa() {
                     if presionada {
                         self.empezar_mirar(ctl, w, h);
                     } else {
@@ -1694,7 +1759,12 @@ impl Motor {
                     usada = true;
                     let (x, y) = px(c.pos);
                     if presionada {
+                        // Los botones de la izquierda (correr) están sobre la zona de moverse.
+                        let volver = c.pos.x < 0.5 && self.soltar_camara_para_mover(ctl, w, h);
                         self.tocar(ctl, BAJAR, dedo(i, 0), x, y, w, h);
+                        if volver {
+                            self.volver_camara(ctl, w, h);
+                        }
                         if *doble {
                             self.tocar(ctl, SOLTAR, dedo(i, 0), x, y, w, h);
                             let t = Instant::now() + Duration::from_millis(70);
@@ -1918,6 +1988,7 @@ impl Motor {
         }
         let disparo = self.mapa.as_ref().and_then(|m| m.raton.as_ref()).filter(|r| r.disparo_con_clic).and_then(|r| r.disparo);
         let Some(p) = disparo else { return false };
+        crate::diagnostico::anotar(format_args!("F {}", presionado as u8));
         if presionado && self.disparo.is_none() {
             // Como SwagPlayer: el dedo de disparo se queda quieto y la cámara sigue moviéndose (subir
             // el mouse mientras disparas levanta la mira).
@@ -2007,7 +2078,7 @@ impl Motor {
             }
             Destino::Mirar => {
                 let hay_ojo = self.mapa.as_ref().and_then(|m| m.raton.as_ref()).is_some_and(|r| r.mirada_pos.is_some());
-                if hay_ojo && self.apuntando && !self.pausa {
+                if hay_ojo && self.apuntando && !self.en_pausa() {
                     if presionado {
                         self.empezar_mirar(ctl, w, h);
                     } else {
@@ -2085,7 +2156,7 @@ impl Motor {
         if let Some((m, ratio_y)) = camara {
             let p = sin_zona_muerta(palanca(&m.stick), m.zona_muerta / 100.0);
             let delta = Vec2::new((p.x * 20.0).trunc(), (p.y * 20.0).trunc());
-            if delta != Vec2::ZERO && self.apuntando && !self.pausa {
+            if delta != Vec2::ZERO && self.apuntando && !self.en_pausa() {
                 let sens = m.sens as f64;
                 self.mover_camara(delta, (sens, sens * ratio_y), &ctl, w, h);
             }
@@ -2296,6 +2367,24 @@ impl Motor {
                     || dy > r.limite_aba as f64 * alto;
             }
         }
+        // A lo ancho no pasa a la izquierda del límite ni se sale de la pantalla (a lo alto sí: subir la
+        // mira disparando). Al volver a empezar baja lejos de ese lado, del otro: así tarda en volver a
+        // llegar (antes de esto volvía al ojo cada ~100 ms y la mira se sentía pegada).
+        // El límite sale del ojo de la cámara, no del ancla: tras volver a empezar cerca del límite el
+        // ancla queda por debajo de 65 % y, contándola, la protección de la izquierda se apagaba.
+        let limite = limite_izquierdo(r.inicio.x as f64 * 100.0);
+        // Disparando no se levanta el dedo de la cámara: con el botón de disparo todavía puesto, Free
+        // Fire deja la cámara en ese dedo quieto y la mira se queda pegada hasta soltar el disparo (así
+        // lo hacía SwagPlayer: la cámara no se levantaba nunca). El dedo puede salirse un momento.
+        let protegido = r.proteger && !mirando && self.disparo.is_none();
+        let (por_izquierda, por_derecha) = (protegido && p.0 < limite, protegido && p.0 > 100.0);
+        // También arriba y abajo: un dedo fuera de la pantalla no mueve la cámara (se siente pegada).
+        // Vuelve a empezar en el mismo ancla, sin cambiarla.
+        let por_alto = protegido && !(0.0..=100.0).contains(&p.1);
+        if (por_izquierda || por_derecha) && r.inicio.x as f64 * 100.0 >= 65.0 {
+            apunte.ancla.0 = if por_izquierda { ANCLA_TRAS_IZQUIERDA } else { limite + 5.0 };
+        }
+        recentrar |= por_izquierda || por_derecha || por_alto;
         if recentrar {
             // Vuelve a empezar: el dedo se levanta, baja otra vez en el ancla y sigue con lo que se
             // movió el mouse ahora.
@@ -2335,6 +2424,11 @@ impl Motor {
         self.pendientes = faltan;
         for p in listos {
             self.tocar(ctl, p.accion, p.dedo, p.x, p.y, w, h);
+        }
+        // Sin mover el mouse, el dedo de la cámara no se queda en un sitio de riesgo.
+        if self.camara_en_riesgo(w, h).is_some_and(|a| a.envio + CAMARA_QUIETA <= ahora) && self.disparo.is_none() {
+            self.soltar_camara(ctl, w, h);
+            self.volver_camara(ctl, w, h);
         }
         // Mirar alrededor: el dedo del ojo baja 100 ms después de levantarse el de la cámara.
         if matches!(self.mirar, Some(Mirar::Bajando(t)) if ahora >= t) {
@@ -2543,6 +2637,7 @@ impl Motor {
             || borde
             // Si el cursor sale de la imagen con el dedo de borde abajo, el tick lo tiene que levantar.
             || self.borde.en_orilla.is_some()
+            || self.mapa.as_ref().and_then(|m| m.raton.as_ref()).is_some_and(|r| r.proteger) && self.apunte.is_some()
     }
 
     fn programar(&mut self, cuando: Instant, accion: u8, dedo: u64, x: i32, y: i32) {
@@ -2579,6 +2674,12 @@ impl Motor {
 
     fn alternar_punteria(&mut self, origen: Option<&str>, ctl: &Control, w: f32, h: f32) {
         self.apuntando = !self.apuntando;
+        crate::diagnostico::anotar(format_args!("A {}", self.apuntando as u8));
+        // Lo que decide el usuario manda sobre lo que crea ver la pantalla.
+        if origen.is_some() && self.pausa_pantalla {
+            self.pausa_pantalla = false;
+            self.anular_pantalla = true;
+        }
         if !self.apuntando {
             self.soltar_apunte(ctl, w, h);
         }
@@ -2606,6 +2707,52 @@ impl Motor {
         if let Some(Disparo { punto: pos, .. }) = self.disparo.take() {
             self.tocar(ctl, SOLTAR, ID_DISPARO, pos.x as i32, pos.y as i32, w, h);
         }
+    }
+
+    /// El dedo de la cámara que se puede volver a poner: apuntando, abajo y sin mirar alrededor, con
+    /// «Proteger el movimiento».
+    fn camara_puesta(&self) -> Option<(&Raton, &Apunte)> {
+        let r = self.mapa.as_ref()?.raton.as_ref().filter(|r| r.proteger)?;
+        let a = self.apunte.as_ref().filter(|a| a.abajo && a.dedo == ID_APUNTAR)?;
+        (self.apuntando && !self.en_pausa() && self.mirar.is_none()).then_some((r, a))
+    }
+
+    /// El dedo de la cámara, si quedó donde Free Fire puede tomarlo por el joystick de moverse: la
+    /// izquierda del límite (con su ojo en la derecha) o fuera de la pantalla.
+    fn camara_en_riesgo(&self, w: f32, h: f32) -> Option<&Apunte> {
+        let (r, a) = self.camara_puesta()?;
+        let (x, y) = (a.punto.0 as f32, a.punto.1 as f32);
+        let izquierda = x < limite_izquierdo(r.inicio.x as f64 * 100.0) as f32 / 100.0 * w;
+        (izquierda || x < 0.0 || x > w || y < 0.0 || y > h).then_some(a)
+    }
+
+    fn soltar_camara(&mut self, ctl: &Control, w: f32, h: f32) {
+        if let Some((dedo, p)) = self.apunte.as_ref().map(|a| (a.dedo, a.punto)) {
+            self.tocar(ctl, SOLTAR, dedo, p.0, p.1, w, h);
+        }
+    }
+
+    /// Después de `soltar_camara`: el dedo baja otra vez en el ojo de la puntería.
+    fn volver_camara(&mut self, ctl: &Control, w: f32, h: f32) {
+        let Some(inicio) = self.mapa.as_ref().and_then(|m| m.raton.as_ref()).map(|r| (r.inicio.x as f64 * 100.0, r.inicio.y as f64 * 100.0)) else { return };
+        let Some(a) = &mut self.apunte else { return };
+        *a = Apunte::nuevo(a.dedo, inicio, a_pixeles(inicio, w, h));
+        let (dedo, p) = (a.dedo, a.punto);
+        self.tocar(ctl, BAJAR, dedo, p.0, p.1, w, h);
+    }
+
+    /// Antes de un toque de movimiento (D-pad o un botón de la izquierda). Free Fire a veces toma el
+    /// dedo de la cámara, que sigue puesto desde antes de revivir o de que cargara la partida, por el
+    /// joystick, y el personaje camina solo. Si lleva rato puesto o está en riesgo se levanta; hay que
+    /// llamar a `volver_camara` después del toque nuevo, para que el juego le dé a cada dedo lo suyo.
+    /// No mientras se dispara.
+    fn soltar_camara_para_mover(&mut self, ctl: &Control, w: f32, h: f32) -> bool {
+        let vieja = self.camara_puesta().is_some_and(|(_, a)| a.desde.elapsed() >= CAMARA_VIEJA);
+        if self.disparo.is_some() || !(vieja || self.camara_en_riesgo(w, h).is_some()) {
+            return false;
+        }
+        self.soltar_camara(ctl, w, h);
+        true
     }
 
     fn levantar_apunte(&mut self, ctl: &Control, w: f32, h: f32) {
@@ -2677,6 +2824,7 @@ impl Motor {
         // Como en QtScrcpy: desplazamiento horizontal relativo al ancho y vertical al alto.
         let objetivo = (centro.0 + dx * rx * w, centro.1 + dy * ry * h);
         let ahora = Instant::now();
+        let volver = !self.dpads.contains_key(&i) && self.soltar_camara_para_mover(ctl, w, h);
         let m = self.dpads.entry(i).or_insert_with(|| {
             ctl.toque(BAJAR, dedo(i, 0), centro.0 as i32, centro.1 as i32, w as u16, h as u16);
             // La zona muerta se salta de golpe; desde ahí desliza.
@@ -2691,6 +2839,9 @@ impl Motor {
             m.actual = objetivo;
             m.primero = false;
             self.tocar_f(ctl, MOVER, dedo(i, 0), objetivo, w, h);
+        }
+        if volver {
+            self.volver_camara(ctl, w, h);
         }
     }
 
@@ -3158,6 +3309,7 @@ mod pruebas {
     fn puntero(ancla: (f32, f32), tweaks: u32) -> Raton {
         let mut r = Raton::nuevo(Punto::nuevo(ancla.0, ancla.1));
         (r.sens, r.ratio_y, r.tweaks) = (1.0, 1.0, tweaks);
+        r.proteger = false;
         r
     }
 
@@ -3328,6 +3480,142 @@ mod pruebas {
             eventos,
             vec![(BAJAR, 320, 360), (SOLTAR, 320, 360), (BAJAR, 640, 360), (SOLTAR, 640, 360), (BAJAR, 960, 360), (SOLTAR, 960, 360)]
         );
+    }
+
+    fn con_proteccion(ancla: (f32, f32), tweaks: u32) -> Mapa {
+        let mut r = puntero(ancla, tweaks);
+        r.proteger = true;
+        let d: Dpad = serde_json::from_value(serde_json::json!({
+            "centerPos": { "x": 0.25, "y": 0.75 }, "upKey": "W", "downKey": "S", "leftKey": "A", "rightKey": "D",
+            "upOffset": 0.1, "downOffset": 0.1, "leftOffset": 0.1, "rightOffset": 0.1
+        }))
+        .unwrap();
+        Mapa { raton: Some(r), nodos: vec![Nodo::Dpad(d)], ..Mapa::default() }
+    }
+
+    /// Con un menú encima del juego, la puntería se pausa: el dedo de la cámara se levanta, el cursor
+    /// queda libre y al volver el combate la cámara vuelve a bajar con el primer movimiento.
+    #[test]
+    fn un_menu_pausa_la_punteria_y_al_volver_se_reanuda() {
+        let eventos = toques(Mapa { raton: Some(puntero((0.75, 0.5), SIN_RECENTRAR)), ..Mapa::default() }, |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(10.0, 0.0), ctl, W, H);
+            assert!(motor.cursor_bloqueado());
+            motor.pantalla_de_menu(true, ctl, W, H);
+            assert!(!motor.cursor_bloqueado(), "con el menú, el cursor queda libre");
+            motor.mover(Vec2::new(10.0, 0.0), ctl, W, H);
+            motor.pantalla_de_menu(false, ctl, W, H);
+            assert!(motor.cursor_bloqueado());
+            motor.mover(Vec2::new(10.0, 0.0), ctl, W, H);
+        });
+        assert_eq!(eventos, vec![(BAJAR, 960, 360), (MOVER, 967, 360), (SOLTAR, 967, 360), (BAJAR, 960, 360), (MOVER, 967, 360)]);
+    }
+
+    /// Si la pausa de pantalla se queda pegada, activar o desactivar la puntería con la tecla la quita.
+    #[test]
+    fn la_tecla_de_punteria_manda_sobre_la_pausa_de_pantalla() {
+        toques(Mapa { raton: Some(puntero((0.75, 0.5), SIN_RECENTRAR)), ..Mapa::default() }, |motor, ctl| {
+            motor.apuntando = true;
+            motor.pantalla_de_menu(true, ctl, W, H);
+            assert!(!motor.cursor_bloqueado());
+            motor.alternar_punteria(Some("Key_QuoteLeft"), ctl, W, H);
+            assert!(!motor.apuntando);
+            motor.alternar_punteria(Some("Key_QuoteLeft"), ctl, W, H);
+            assert!(motor.apuntando && motor.cursor_bloqueado(), "la puntería vuelve a bloquear el cursor");
+            assert!(motor.tomar_anulacion_pantalla());
+            assert!(!motor.tomar_anulacion_pantalla());
+        });
+    }
+
+    /// Al empezar a caminar, un dedo de cámara que lleva rato puesto se levanta y vuelve a bajar
+    /// después del de moverse; uno recién puesto sigue igual.
+    #[test]
+    fn moverse_vuelve_a_poner_una_camara_vieja() {
+        let eventos = toques(con_proteccion((0.75, 0.5), SIN_RECENTRAR), |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(16.0, 0.0), ctl, W, H);
+            motor.tecla("W", true, false, ctl, W, H);
+            motor.tecla("W", false, false, ctl, W, H);
+            motor.apunte.as_mut().unwrap().desde -= CAMARA_VIEJA;
+            motor.tecla("W", true, false, ctl, W, H);
+        });
+        let (camara, dpad) = ((960, 360), (320, 540));
+        let tras = eventos.iter().position(|e| *e == (SOLTAR, 971, 360)).expect("la cámara se levanta");
+        assert_eq!(eventos[0], (BAJAR, camara.0, camara.1));
+        // Primero solo el D-pad (la cámara era nueva).
+        assert_eq!(eventos[2], (BAJAR, dpad.0, dpad.1));
+        assert_eq!(eventos[tras + 1], (BAJAR, dpad.0, dpad.1));
+        assert_eq!(eventos.last(), Some(&(BAJAR, camara.0, camara.1)));
+        assert_eq!(eventos.iter().filter(|e| e.0 == SOLTAR && e.1 == 971).count(), 1);
+    }
+
+    /// El dedo de la cámara no sale de la pantalla a lo ancho ni se queda quieto en la mitad izquierda.
+    #[test]
+    fn la_camara_no_se_queda_donde_se_camina() {
+        let eventos = toques(con_proteccion((0.9375, 0.5), SIN_RECENTRAR), |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(101.0, 0.0), ctl, W, H);
+            motor.mover(Vec2::new(101.0, 0.0), ctl, W, H);
+        });
+        // Por la derecha vuelve a bajar en el 60 %, para tener ancho por delante.
+        assert_eq!(eventos, vec![(BAJAR, 1200, 360), (MOVER, 1272, 360), (SOLTAR, 1272, 360), (BAJAR, 768, 360), (MOVER, 840, 360)]);
+        // Pasado el 55 % del ancho hacia la izquierda (el joystick de moverse), el dedo vuelve al ojo y
+        // sigue con lo que se movió el mouse ahora, pero lejos del límite (al 92 %). 75 % − 300 cuentas = 58 %:
+        // todavía dentro.
+        let eventos = toques(con_proteccion((0.75, 0.5), SIN_RECENTRAR), |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(-300.0, 0.0), ctl, W, H);
+            motor.mover(Vec2::new(-100.0, 0.0), ctl, W, H);
+        });
+        assert_eq!(eventos, vec![(BAJAR, 960, 360), (MOVER, 744, 360), (SOLTAR, 744, 360), (BAJAR, 1177, 360), (MOVER, 1105, 360)]);
+        // Un dedo que se quedó a la izquierda (aquí, a mano) vuelve al ojo cuando el mouse se queda quieto.
+        let eventos = toques(con_proteccion((0.75, 0.5), SIN_RECENTRAR), |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(-300.0, 0.0), ctl, W, H);
+            motor.apunte.as_mut().unwrap().punto = (400, 360);
+            motor.tick(ctl, W, H);
+            motor.apunte.as_mut().unwrap().envio -= CAMARA_QUIETA;
+            motor.tick(ctl, W, H);
+            motor.tick(ctl, W, H);
+        });
+        assert_eq!(eventos, vec![(BAJAR, 960, 360), (MOVER, 744, 360), (SOLTAR, 400, 360), (BAJAR, 960, 360)]);
+    }
+
+    /// Tras volver a empezar por la derecha (ancla en el 60 %), la protección de la izquierda sigue
+    /// puesta, y el dedo tampoco se queda fuera de la pantalla por arriba.
+    #[test]
+    fn la_proteccion_sigue_tras_volver_a_empezar() {
+        let eventos = toques(con_proteccion((0.9375, 0.5), SIN_RECENTRAR), |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(101.0, 0.0), ctl, W, H);
+            motor.mover(Vec2::new(101.0, 0.0), ctl, W, H);
+            // Ancla en 60 %: 300 cuentas a la izquierda pasan del 55 %.
+            motor.mover(Vec2::new(-200.0, 0.0), ctl, W, H);
+        });
+        let n = eventos.len();
+        assert_eq!(eventos[n - 3].0, SOLTAR, "{eventos:?}");
+        assert_eq!(eventos[n - 2].0, BAJAR);
+        assert_eq!(eventos[n - 1].0, MOVER);
+        // Subir hasta salirse por arriba: vuelve a empezar.
+        let eventos = toques(con_proteccion((0.75, 0.5), SIN_RECENTRAR), |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(0.0, -900.0), ctl, W, H);
+        });
+        assert!(eventos.iter().any(|e| e.0 == SOLTAR), "{eventos:?}");
+    }
+
+    /// Mientras se dispara, el dedo de la cámara no se levanta aunque se salga de la zona segura.
+    #[test]
+    fn disparando_no_se_levanta_la_camara() {
+        let eventos = toques(con_proteccion((0.75, 0.5), SIN_RECENTRAR), |motor, ctl| {
+            motor.apuntando = true;
+            motor.mover(Vec2::new(0.0, -300.0), ctl, W, H);
+            motor.disparo = Some(Disparo { punto: Vec2::new(1061.0, 500.0), ultimo_ascenso: None });
+            motor.mover(Vec2::new(0.0, -900.0), ctl, W, H);
+            motor.mover(Vec2::new(-900.0, 0.0), ctl, W, H);
+        });
+        assert!(eventos.iter().all(|e| e.0 != SOLTAR), "{eventos:?}");
+        assert!(eventos.iter().any(|e| e.0 == MOVER && e.2 < 0), "{eventos:?}");
     }
 
     /// El D-pad con joystick: el dedo va tan lejos como esté inclinado y se levanta al soltarlo.

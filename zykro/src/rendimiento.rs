@@ -3,7 +3,13 @@
 //!   y los límites de potencia de la placa.
 //! - CPU para Android: núcleos y prioridad del contenedor (`docker update`, en caliente).
 //! - GPU, solo en Ultra: frecuencia mínima al máximo (Intel) o nivel «high» (AMD), para que no baje
-//!   de velocidad en pleno juego. Necesita el permiso que instala `pedir_permiso_gpu` (una vez).
+//!   de velocidad en pleno juego.
+//! - Límite de energía (Intel), en Rendimiento y Ultra con el cargador conectado: sube el límite
+//!   sostenido al máximo que declara la placa. Muchas laptops lo dejan muy abajo y el procesador va
+//!   frenado: en una Dell con i7-1185G7, de 14 a 28 W el núcleo de Free Fire pasó de 3.6 a 4.2 GHz.
+//!
+//! La GPU y el límite de energía necesitan los permisos que deja `./instalar.sh` (reglas udev, ver
+//! instalacion/sistema.sh): ZYKRO no pide contraseña.
 //!
 //! Al cerrar ZYKRO se deja todo como estaba (`restaurar`).
 
@@ -40,8 +46,8 @@ impl Modo {
         match self {
             Modo::Ahorro => "Menos calor y más batería. Android usa la mitad de los núcleos.",
             Modo::Equilibrado => "Lo normal, pero la GPU no baja de la mitad de su velocidad (evita tirones).",
-            Modo::Rendimiento => "CPU y ventilador más fuertes, Android con prioridad; GPU a 3/4 como mínimo.",
-            Modo::Ultra => "Todo al máximo: además la GPU no baja nunca de velocidad.",
+            Modo::Rendimiento => "CPU y ventilador más fuertes, Android con prioridad, GPU a 3/4 como mínimo y, con cargador, el límite de energía al máximo.",
+            Modo::Ultra => "Todo al máximo: además la GPU no baja nunca de velocidad (en laptops puede quitarle energía al procesador).",
         }
     }
 
@@ -61,6 +67,10 @@ impl Modo {
             Modo::Rendimiento => 2048,
             Modo::Ultra => 4096,
         }
+    }
+
+    fn sube_energia(self) -> bool {
+        matches!(self, Modo::Rendimiento | Modo::Ultra)
     }
 
     fn nucleos(self) -> usize {
@@ -251,36 +261,94 @@ fn escribible(ruta: &Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
 }
 
-/// Regla udev que da a `usuario` los archivos de velocidad de la GPU (i915, xe y AMD).
-fn regla_gpu(usuario: &str) -> String {
-    format!(
-        "# ZYKRO: deja a {usuario} ajustar la velocidad mínima de la GPU (para que no dé tirones).\n\
-         SUBSYSTEM==\"drm\", ENV{{DEVTYPE}}==\"drm_minor\", KERNEL==\"card*\", ACTION==\"add|change\", \
-         RUN+=\"/bin/sh -c 'for f in gt_min_freq_mhz device/tile0/gt0/freq0/min_freq device/power_dpm_force_performance_level; \
-         do [ -e /sys%p/$$f ] && chown {usuario} /sys%p/$$f; done'\"\n"
-    )
+// ---------------------------------------------------------------------------------------------
+// Límite de energía (Intel RAPL)
+// ---------------------------------------------------------------------------------------------
+
+/// El límite sostenido que pone el firmware (interfaz MMIO). Manda el más bajo, y en las laptops
+/// suele ser este.
+const ENERGIA: &str = "/sys/class/powercap/intel-rapl-mmio:0";
+
+struct ControlEnergia {
+    archivo: PathBuf,
+    /// El máximo que declara la placa, en µW.
+    maximo: u64,
 }
 
-/// Instala una regla udev que deja a este usuario ajustar la velocidad de la GPU. Pide la
-/// contraseña una sola vez (pkexec); después la regla se aplica sola en cada arranque.
-pub fn pedir_permiso_gpu() -> bool {
-    let usuario = std::env::var("USER").unwrap_or_default();
-    if usuario.is_empty() || !usuario.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+fn leer_numero(ruta: &Path) -> Option<u64> {
+    std::fs::read_to_string(ruta).ok()?.trim().parse().ok()
+}
+
+fn control_energia() -> Option<ControlEnergia> {
+    let carpeta = Path::new(ENERGIA);
+    if std::fs::read_to_string(carpeta.join("constraint_0_name")).ok()?.trim() != "long_term" {
+        return None;
+    }
+    let maximo = leer_numero(&carpeta.join("constraint_0_max_power_uw")).filter(|m| *m > 0)?;
+    let archivo = carpeta.join("constraint_0_power_limit_uw");
+    archivo.exists().then_some(ControlEnergia { archivo, maximo })
+}
+
+/// Con `subir`, pone el máximo y anota en `memoria` lo que había; sin él, devuelve lo anotado. La
+/// anotación vale solo para este arranque de la laptop (al reiniciar, el firmware repone su límite) y
+/// sobrevive a que ZYKRO se cierre mal: la siguiente vez se devuelve igual.
+fn ajustar_energia(c: &ControlEnergia, memoria: &Path, arranque: &str, subir: bool) -> std::io::Result<()> {
+    if subir {
+        let actual = leer_numero(&c.archivo).ok_or_else(|| std::io::Error::other("no se pudo leer el límite"))?;
+        if actual < c.maximo {
+            if let Some(carpeta) = memoria.parent() {
+                std::fs::create_dir_all(carpeta)?;
+            }
+            std::fs::write(memoria, format!("{arranque} {actual}\n"))?;
+            std::fs::write(&c.archivo, c.maximo.to_string())?;
+        }
+    } else if let Ok(texto) = std::fs::read_to_string(memoria) {
+        let anotado = texto.trim().split_once(' ').filter(|(a, _)| *a == arranque).and_then(|(_, v)| v.parse::<u64>().ok());
+        if let Some(original) = anotado {
+            std::fs::write(&c.archivo, original.to_string())?;
+        }
+        std::fs::remove_file(memoria)?;
+    }
+    Ok(())
+}
+
+/// Con batería no se sube: se gastaría mucho más rápido.
+fn con_bateria() -> bool {
+    std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten().any(|e| {
+        let leer = |n: &str| std::fs::read_to_string(e.path().join(n)).unwrap_or_default().trim().to_string();
+        // Las de «Device» son de mouse, teclados, etc.
+        leer("type") == "Battery" && leer("scope") != "Device" && leer("status") == "Discharging"
+    })
+}
+
+/// Pone el límite de energía que toca con ese modo (`None` = el del sistema).
+fn poner_energia(modo: Option<Modo>) -> bool {
+    let Some(c) = control_energia() else { return true };
+    if !escribible(&c.archivo) {
         return false;
     }
-    let regla = regla_gpu(&usuario);
-    let temporal = std::env::temp_dir().join(format!("zykro-gpu-{}.rules", std::process::id()));
-    if std::fs::write(&temporal, regla).is_err() {
-        return false;
-    }
-    let orden = format!(
-        "install -m 644 '{}' /etc/udev/rules.d/70-zykro-gpu.rules && udevadm control --reload && \
-         udevadm trigger --subsystem-match=drm --action=change && udevadm settle",
-        temporal.display()
-    );
-    let ok = Command::new("pkexec").args(["sh", "-c", &orden]).status().is_ok_and(|s| s.success());
-    let _ = std::fs::remove_file(&temporal);
-    ok && gpu_permitida()
+    let Some(home) = std::env::var_os("HOME") else { return false };
+    let memoria = PathBuf::from(home).join(".cache/zykro/energia");
+    let arranque = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    let subir = modo.is_some_and(Modo::sube_energia) && !con_bateria();
+    ajustar_energia(&c, &memoria, arranque.trim(), subir).is_ok()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Permisos
+// ---------------------------------------------------------------------------------------------
+
+fn falta_gpu(modo: Modo) -> bool {
+    gpu_ajustable(modo) && !gpu_permitida()
+}
+
+fn falta_energia(modo: Modo) -> bool {
+    modo.sube_energia() && control_energia().is_some_and(|c| !escribible(&c.archivo))
+}
+
+/// A este modo le falta permiso para algo de lo que hace.
+pub fn falta_permiso(modo: Modo) -> bool {
+    falta_gpu(modo) || falta_energia(modo)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -313,11 +381,6 @@ fn poner_gpu(modo: Option<Modo>) -> bool {
     std::fs::write(&c.archivo, modo.map_or_else(|| c.normal(), |m| c.valor(m))).is_ok()
 }
 
-/// Pone la velocidad mínima de la GPU de ese modo (al recibir el permiso, sin volver a aplicar todo).
-pub fn aplicar_gpu(modo: Modo) -> bool {
-    gpu_permitida() && poner_gpu(Some(modo))
-}
-
 /// Los núcleos de la CPU de la laptop.
 pub fn nucleos_totales() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
@@ -339,7 +402,15 @@ pub fn aplicar(modo: Modo, nucleos: Option<usize>) -> Vec<&'static str> {
         if gpu_permitida() {
             poner_gpu(Some(modo));
         } else if modo == Modo::Ultra {
-            fallos.push("falta el permiso para ajustar la GPU (en Configuración, pestaña Rendimiento)");
+            fallos.push("falta el permiso para ajustar la GPU (vuelve a correr ./instalar.sh)");
+        }
+    }
+    // Después del perfil de energía, para que no lo cambie encima.
+    if !poner_energia(Some(modo)) {
+        if falta_energia(modo) {
+            fallos.push("falta el permiso para subir el límite de energía (vuelve a correr ./instalar.sh)");
+        } else if modo.sube_energia() {
+            fallos.push("no se pudo cambiar el límite de energía");
         }
     }
     fallos
@@ -347,6 +418,7 @@ pub fn aplicar(modo: Modo, nucleos: Option<usize>) -> Vec<&'static str> {
 
 /// Deja el sistema como estaba antes de abrir ZYKRO.
 pub fn restaurar() {
+    poner_energia(None);
     if let Some(Some(perfil)) = PERFIL_ANTERIOR.get() {
         poner_perfil(perfil);
     }
@@ -360,18 +432,36 @@ pub fn restaurar() {
 mod pruebas {
     use super::*;
 
-    /// Muestra la GPU detectada y prueba un modo contra el sistema real (lo deja como estaba):
-    /// `cargo test diagnostico -- --ignored --nocapture`
-    /// Escribe la regla en el directorio temporal para revisarla con `udevadm verify`:
-    /// `cargo test regla -- --ignored --nocapture`
     #[test]
-    #[ignore]
-    fn regla() {
-        let ruta = std::env::temp_dir().join("70-zykro-gpu.rules");
-        std::fs::write(&ruta, regla_gpu("usuario")).unwrap();
-        println!("{}", ruta.display());
+    fn el_limite_de_energia_sube_y_vuelve_al_que_habia() {
+        let carpeta = std::env::temp_dir().join(format!("zykro-energia-{}", std::process::id()));
+        std::fs::create_dir_all(&carpeta).unwrap();
+        let c = ControlEnergia { archivo: carpeta.join("limite"), maximo: 28_000_000 };
+        let memoria = carpeta.join("memoria");
+        let limite = || leer_numero(&c.archivo).unwrap();
+        std::fs::write(&c.archivo, "14000000\n").unwrap();
+        ajustar_energia(&c, &memoria, "uno", true).unwrap();
+        assert_eq!(limite(), 28_000_000);
+        // Aplicarlo otra vez (o después de cerrarse mal) no olvida el original.
+        ajustar_energia(&c, &memoria, "uno", true).unwrap();
+        ajustar_energia(&c, &memoria, "uno", false).unwrap();
+        assert_eq!(limite(), 14_000_000);
+        assert!(!memoria.exists());
+        // Sin nada anotado, no se toca lo que haya.
+        std::fs::write(&c.archivo, "20000000").unwrap();
+        ajustar_energia(&c, &memoria, "uno", false).unwrap();
+        assert_eq!(limite(), 20_000_000);
+        // Lo anotado en otro arranque ya no vale.
+        ajustar_energia(&c, &memoria, "uno", true).unwrap();
+        std::fs::write(&c.archivo, "15000000").unwrap();
+        ajustar_energia(&c, &memoria, "dos", false).unwrap();
+        assert_eq!(limite(), 15_000_000);
+        assert!(!memoria.exists());
+        std::fs::remove_dir_all(&carpeta).unwrap();
     }
 
+    /// Muestra la GPU detectada y prueba un modo contra el sistema real (lo deja como estaba):
+    /// `cargo test diagnostico -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn diagnostico() {

@@ -217,9 +217,13 @@ class Instalador(unittest.TestCase):
         self.assertIn(['usermod', '-aG', 'input', 'prueba'], args)
         self.assertIn(['usermod', '-aG', 'docker', 'prueba'], args)
         self.assertEqual(p.stdout.strip(), '1')
-        rules = next(o['content'] for o in self.ordenes() if 'content' in o)
+        rules, rendimiento = [o['content'] for o in self.ordenes() if 'content' in o]
         self.assertIn('MODE="0660"', rules)
         self.assertNotIn('0666', rules)
+        self.assertIn('chown prueba /sys%p/$$f', rendimiento)
+        self.assertIn('chown prueba /sys%p/constraint_0_power_limit_uw', rendimiento)
+        self.assertNotIn('@USUARIO@', rendimiento)
+        self.assertIn(['udevadm', 'trigger', '--subsystem-match=drm', '--subsystem-match=powercap', '--action=change'], args)
 
     def test_permisos_no_repite_usermod_si_el_usuario_ya_pertenece(self):
         self.ejecutar('zykro_permisos 1')

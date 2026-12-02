@@ -196,7 +196,16 @@ zykro_permisos() {
 SUBSYSTEM=="input", KERNEL=="event*", GROUP="input", MODE="0660"
 SUBSYSTEM=="misc", KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
 FIN
+    # Los modos de rendimiento cambian la GPU y el límite de energía sin pedir contraseña: se deja
+    # aquí, una vez, al instalar.
+    sed "s/@USUARIO@/$zykro_usuario/g" <<'FIN' | zykro_archivo_sistema /etc/udev/rules.d/70-zykro-gpu.rules || return 1
+# ZYKRO: deja a @USUARIO@ ajustar la velocidad mínima de la GPU (para que no dé tirones) y el
+# límite de energía de la CPU (modos Rendimiento y Ultra).
+SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNEL=="card*", ACTION=="add|change", RUN+="/bin/sh -c 'for f in gt_min_freq_mhz device/tile0/gt0/freq0/min_freq device/power_dpm_force_performance_level; do [ -e /sys%p/$$f ] && chown @USUARIO@ /sys%p/$$f; done'"
+SUBSYSTEM=="powercap", KERNEL=="intel-rapl-mmio:0", ACTION=="add|change", RUN+="/bin/sh -c '[ -e /sys%p/constraint_0_power_limit_uw ] && chown @USUARIO@ /sys%p/constraint_0_power_limit_uw'"
+FIN
     zykro_raiz udevadm control --reload-rules || return 1
+    zykro_raiz udevadm trigger --subsystem-match=drm --subsystem-match=powercap --action=change || return 1
     zykro_raiz udevadm trigger --subsystem-match=input || return 1
     zykro_raiz udevadm trigger --subsystem-match=misc --sysname-match=uinput
 }

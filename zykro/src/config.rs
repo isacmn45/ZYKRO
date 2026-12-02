@@ -21,6 +21,8 @@ pub struct Config {
     pub escala: f32,
     /// Sobre la imagen, el cursor de ZYKRO (grande y de color, se ve sobre cualquier juego).
     pub cursor_zykro: bool,
+    /// En pantalla completa, cada cuadro sale sin esperar el refresco del monitor (`ritmo.rs`).
+    pub imagen_inmediata: bool,
     /// Apps que se ponen en pantalla completa al abrirlas.
     pub pantalla_completa: Vec<String>,
     /// Salida de sonido de PipeWire o PulseAudio; `None` = la del sistema.
@@ -85,6 +87,7 @@ impl Default for Config {
             nucleos: None,
             escala: 1.0,
             cursor_zykro: false,
+            imagen_inmediata: false,
             pantalla_completa: Vec::new(),
             salida_sonido: None,
             entrada_sonido: None,

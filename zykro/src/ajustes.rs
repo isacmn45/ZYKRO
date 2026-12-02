@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -115,8 +115,6 @@ pub struct Ajustes {
     pestana: Pestana,
     borrador: Config,
     original: Config,
-    /// Se está pidiendo la contraseña para el permiso de la GPU.
-    pidiendo_permiso: Arc<AtomicBool>,
     orientacion: Orientacion,
     dpi_propio: bool,
     /// Atajo que espera su tecla nueva (su id).
@@ -145,7 +143,6 @@ impl Ajustes {
             pestana: Pestana::Rendimiento,
             borrador: Config::default(),
             original: Config::default(),
-            pidiendo_permiso: Arc::default(),
             orientacion: Orientacion::Horizontal,
             dpi_propio: false,
             capturando: None,
@@ -301,7 +298,7 @@ impl Ajustes {
             }
         }
         nota(ui, &format!("{}  Cuanto más rendimiento, más se calienta el equipo y más energía gasta (en una laptop, la batería dura menos).", ic::THERMOMETER));
-        self.permiso_gpu(ui);
+        self.permiso_rendimiento(ui);
         let total = rendimiento::nucleos_totales();
         fila(ui, "Núcleos de la CPU", |ui| {
             let actual = self.borrador.nucleos.map_or("Según el modo".to_string(), |n| format!("{n} de {total}"));
@@ -329,29 +326,11 @@ impl Ajustes {
         ui.checkbox(&mut self.borrador.mostrar_temperatura, "Mostrar la temperatura de la CPU y la GPU");
     }
 
-    /// Para Ultra y los otros modos que suben la velocidad mínima de la GPU: el permiso, una vez.
-    fn permiso_gpu(&mut self, ui: &mut egui::Ui) {
-        if rendimiento::gpu().is_none() || !rendimiento::gpu_ajustable(self.borrador.modo) || rendimiento::gpu_permitida() {
-            return;
+    /// Si el modo elegido no puede ajustar la GPU o el límite de energía, cómo activarlo.
+    fn permiso_rendimiento(&mut self, ui: &mut egui::Ui) {
+        if rendimiento::falta_permiso(self.borrador.modo) {
+            nota(ui, "Para que este modo ajuste la GPU y el límite de energía, vuelve a correr ./instalar.sh (deja los permisos una sola vez).");
         }
-        ui.horizontal(|ui| {
-            nota(ui, "Para que la GPU no baje tanto de velocidad (si baja, los juegos dan tirones) hace falta tu permiso, una sola vez.");
-            let pidiendo = self.pidiendo_permiso.load(Ordering::Relaxed);
-            let texto = if pidiendo { "Esperando…" } else { "Dar permiso" };
-            if ui.add_enabled(!pidiendo, egui::Button::new(texto)).clicked() {
-                let (pidiendo, ctx) = (self.pidiendo_permiso.clone(), ui.ctx().clone());
-                // El modo que ya está activo: si se guarda otro, al guardar se aplica el nuevo.
-                let modo = self.original.modo;
-                pidiendo.store(true, Ordering::Relaxed);
-                thread::spawn(move || {
-                    if rendimiento::pedir_permiso_gpu() {
-                        rendimiento::aplicar_gpu(modo);
-                    }
-                    pidiendo.store(false, Ordering::Relaxed);
-                    ctx.request_repaint();
-                });
-            }
-        });
     }
 
     fn pantalla(&mut self, ui: &mut egui::Ui) {
@@ -421,6 +400,9 @@ impl Ajustes {
             ui.selectable_value(&mut self.borrador.cursor_zykro, true, "De ZYKRO");
         });
         nota(ui, "El de ZYKRO es más grande y morado, con borde blanco: se ve sobre cualquier juego.");
+        ui.add_space(4.0);
+        ui.checkbox(&mut self.borrador.imagen_inmediata, "Imagen inmediata en pantalla completa (para competir)");
+        nota(ui, "Cada imagen de Android sale en cuanto llega, sin esperar el refresco del monitor: la cámara responde antes y no se pierden cuadros. A cambio, a veces puede verse una línea de corte. Usa KDE u otro escritorio que permita «tearing» en pantalla completa. Se aplica al guardar.");
     }
 
     fn graficos(&mut self, ui: &mut egui::Ui) {

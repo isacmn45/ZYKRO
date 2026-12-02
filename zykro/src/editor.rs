@@ -1482,6 +1482,12 @@ impl Editor {
                         fila(ui, "Estabilidad al subir", |ui| {
                             estabilidad_al_subir(ui, r);
                         });
+                        fila(ui, "Proteger el movimiento", |ui| {
+                            ui.checkbox(&mut r.proteger, "").on_hover_text("Evita que el juego tome el dedo de la cámara por el joystick y el personaje camine solo: vuelve a poner la cámara al empezar a moverte y cuando queda a la izquierda o fuera de la pantalla.");
+                        });
+                        fila(ui, "Pantalla inteligente", |ui| {
+                            ui.checkbox(&mut r.inteligente, "").on_hover_text("Pausa la puntería sola mientras el juego muestra un menú (la mochila, los ajustes, el mapa grande…) y la reanuda al volver al combate, como el esquema Smart de BlueStacks. Por ahora solo en Free Fire.");
+                        });
                         fila(ui, "Ajustes", |ui| {
                             ui.add(egui::DragValue::new(&mut r.tweaks).range(0..=999_999_999)).on_hover_text(AYUDA_AJUSTES);
                         });
@@ -1956,6 +1962,8 @@ mod pruebas {
             "Sensibilidad del mouse X",
             "Sensibilidad del mouse Y",
             "Estabilidad al subir",
+            "Proteger el movimiento",
+            "Pantalla inteligente",
             "Ajustes",
             "Aceleración del mouse",
             "Punto de mira",

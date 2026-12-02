@@ -70,6 +70,19 @@ impl Buffer {
         ColorImage::new([w, h], pixeles)
     }
 
+    /// La firma de una región de la pantalla (ver `inteligente.rs`): lee solo los píxeles de la región.
+    pub fn firma(&self, region: crate::inteligente::Region) -> crate::inteligente::Firma {
+        let mut salida = [0u8; crate::inteligente::LADO * crate::inteligente::LADO];
+        self.con_mapa(|mapa| {
+            salida = crate::inteligente::firma(self.ancho, self.alto, region, |x, y| {
+                let i = y * self.stride + x * 4;
+                let c = self.color(&mapa[i..i + 4]);
+                [c.r(), c.g(), c.b()]
+            });
+        });
+        salida
+    }
+
     fn color(&self, p: &[u8]) -> Color32 {
         // La pantalla es opaca: el cuarto byte no se usa.
         if self.bgra {

@@ -57,6 +57,9 @@ impl Control {
     }
 
     pub fn toque(&self, accion: u8, dedo: u64, x: i32, y: i32, ancho: u16, alto: u16) {
+        if crate::diagnostico::activo() && (accion != MOVER || crate::diagnostico::toca_anotar_movimiento(dedo)) {
+            crate::diagnostico::anotar(format_args!("T {accion} {dedo} {x} {y}"));
+        }
         let presion: u16 = if accion == SOLTAR { 0 } else { 0xFFFF };
         let mut m = Vec::with_capacity(32);
         m.push(0x02);
