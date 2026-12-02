@@ -1,4 +1,8 @@
-# ZYKRO
+# ZYKRO (beta)
+
+> **Versión beta:** ZYKRO sigue en desarrollo. No es compatible con todas las apps ni juegos y puede
+> tener fallos. Antes de instalar, mira los [juegos probados](#juegos-probados) y los
+> [requisitos](#requisitos).
 
 Emulador de Android para jugar en Linux, hecho para KDE Plasma en Wayland. Corre Android 13 en un
 contenedor [redroid](https://github.com/remote-android/redroid-doc) (código abierto), con traducción de

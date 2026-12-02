@@ -58,7 +58,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 const NOMBRE: &str = "ZYKRO";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " beta");
 
 const ALTO_TITULO: f32 = 30.0;
 const ANCHO_LATERAL: f32 = 34.0;
