@@ -297,7 +297,6 @@ impl Ajustes {
                 self.borrador.modo = modo;
             }
         }
-        nota(ui, &format!("{}  Cuanto más rendimiento, más se calienta el equipo y más energía gasta (en una laptop, la batería dura menos).", ic::THERMOMETER));
         self.permiso_rendimiento(ui);
         let total = rendimiento::nucleos_totales();
         fila(ui, "Núcleos de la CPU", |ui| {
@@ -309,7 +308,6 @@ impl Ajustes {
                 }
             });
         });
-        nota(ui, "Cuántos núcleos puede usar Android. «Según el modo» usa la mitad en Ahorro y todos en los demás.");
 
         ui.add_space(4.0);
         titulo(ui, "Cuadros por segundo");
@@ -321,7 +319,6 @@ impl Ajustes {
                 }
             });
         });
-        nota(ui, "Más de 60 sirve con un monitor de más hercios o en juegos que lo aprovechan; gasta más. Se aplica reiniciando Android.");
         ui.checkbox(&mut self.borrador.mostrar_fps, "Mostrar los FPS en la barra de título y en pantalla completa");
         ui.checkbox(&mut self.borrador.mostrar_temperatura, "Mostrar la temperatura de la CPU y la GPU");
     }
@@ -382,7 +379,6 @@ impl Ajustes {
                 ui.add(egui::DragValue::new(&mut a.dpi).range(100..=640));
             }
         });
-        nota(ui, "Más DPI agranda las letras y los botones de Android. Se aplica reiniciando ZYKRO y Android; tus apps y datos no se borran.");
 
         ui.add_space(4.0);
         titulo(ui, "Ventana de ZYKRO");
@@ -394,12 +390,10 @@ impl Ajustes {
                 }
             });
         });
-        nota(ui, "Agranda los botones, las letras y las ventanas de ZYKRO (útil en un monitor 2K o 4K); la imagen de Android no cambia.");
         fila(ui, "Cursor sobre la imagen", |ui| {
             ui.selectable_value(&mut self.borrador.cursor_zykro, false, "Del sistema");
             ui.selectable_value(&mut self.borrador.cursor_zykro, true, "De ZYKRO");
         });
-        nota(ui, "El de ZYKRO es más grande y morado, con borde blanco: se ve sobre cualquier juego.");
     }
 
     fn graficos(&mut self, ui: &mut egui::Ui) {
@@ -407,7 +401,6 @@ impl Ajustes {
         let a = &mut self.borrador.android;
         ui.radio_value(&mut a.vulkan, true, "Vulkan y OpenGL (recomendado)");
         ui.radio_value(&mut a.vulkan, false, "Solo OpenGL");
-        nota(ui, "Cada juego elige con cuál dibujar. Con «Solo OpenGL», los que usarían Vulkan usan OpenGL: sirve si un juego se ve mal o se cierra. Se aplica reiniciando Android.");
 
         ui.add_space(4.0);
         titulo(ui, "GPU");
@@ -428,13 +421,11 @@ impl Ajustes {
                     }
                 });
             });
-            nota(ui, "En una laptop con dos GPU, la dedicada da más FPS y la integrada gasta menos batería. Se aplica reiniciando Android.");
         }
     }
 
     fn juegos(&mut self, ui: &mut egui::Ui) {
         titulo(ui, "Pantalla completa al abrir");
-        nota(ui, "Al abrir estas apps, ZYKRO se pone solo en pantalla completa.");
         if self.apps.is_empty() {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(14.0).color(TENUE));
@@ -480,7 +471,6 @@ impl Ajustes {
                 }
             });
         });
-        nota(ui, "Por dónde suena Android: «La del sistema» sigue a la que elijas en la laptop (por ejemplo, unos audífonos al conectarlos).");
         ui.add_space(12.0);
         ui.checkbox(&mut self.borrador.microfono, "Usar el micrófono en Android");
         ui.add_enabled_ui(self.borrador.microfono, |ui| {
@@ -496,7 +486,6 @@ impl Ajustes {
                 });
             });
         });
-        nota(ui, "Android usa esta entrada cuando una app con permiso de micrófono empieza a grabar.");
     }
 
     fn gamepad(&mut self, ui: &mut egui::Ui) {
@@ -505,7 +494,6 @@ impl Ajustes {
         ui.add_enabled_ui(self.borrador.gamepad, |ui| {
             ui.checkbox(&mut self.borrador.vibracion, "Vibración");
         });
-        nota(ui, "Los juegos que aceptan mando lo usan como en un teléfono, con los botones en su lugar según el modelo del mando. La vibración se aplica al conectar el mando.");
         ui.add_space(4.0);
         titulo(ui, "Conectados");
         let conectados = crate::gamepad::CONECTADOS.lock().unwrap().clone();
@@ -522,14 +510,10 @@ impl Ajustes {
         titulo(ui, "Preferencias");
         let c = &mut self.borrador;
         ui.checkbox(&mut c.ocultar_teclado, "Ocultar el teclado en pantalla de Android");
-        nota(ui, "Con el teclado en pantalla oculto, escribe con el teclado de la laptop.");
         ui.checkbox(&mut c.sonido_toques, "Sonido al tocar la pantalla de Android");
         ui.checkbox(&mut c.esc_sale, "Esc sale de la pantalla completa y suelta el mouse");
-        nota(ui, "Si no, Esc llega a Android como Atrás (en muchos juegos abre el menú).");
         ui.checkbox(&mut c.notificaciones_escritorio, "Notificaciones de Android en el escritorio");
-        nota(ui, "Cuando ZYKRO está minimizado o detrás de otra ventana.");
         ui.checkbox(&mut c.accesos_directos, "Accesos directos de las apps en el menú de aplicaciones");
-        nota(ui, "Cada app instalada en Android aparece en el menú de la laptop y se abre en ZYKRO.");
 
         ui.add_space(4.0);
         titulo(ui, "Carpeta de capturas");
@@ -561,7 +545,6 @@ impl Ajustes {
                 }
             });
         });
-        nota(ui, "El teléfono que Android dice ser (marca, modelo y versión). Algunos juegos dan más gráficos o FPS según el modelo. Se aplica reiniciando Android.");
 
         ui.add_space(4.0);
         titulo(ui, "Operadora de telefonía");
@@ -575,7 +558,6 @@ impl Ajustes {
                 }
             });
         });
-        nota(ui, "La operadora y el país de la SIM que ven las apps: algunas solo funcionan con una red de cierto país.");
     }
 
     fn atajos(&mut self, ui: &mut egui::Ui) {
@@ -589,7 +571,6 @@ impl Ajustes {
                 }
             });
         });
-        nota(ui, "Toca un atajo y presiona la tecla nueva (con Ctrl, Alt o Shift si quieres). Retroceso lo quita y Esc cancela. La tecla de la puntería es de cada juego: se cambia en el editor de controles.");
         if let Some(aviso) = &self.aviso_atajo {
             ui.label(RichText::new(aviso).size(12.5).color(crate::AVISO));
         }
@@ -653,14 +634,12 @@ impl Ajustes {
             (t.ocupado, t.aviso.clone(), t.respaldo.as_ref().map(|(escrito, total)| (escrito.load(Ordering::Relaxed), *total)))
         };
         titulo(ui, "Limpieza del disco");
-        nota(ui, "Borra las carpetas que dejaron las apps desinstaladas (sus datos y descargas) y los archivos temporales. La caché de las apps instaladas se borra en los ajustes de Android.");
         if ui.add_enabled(!ocupado, egui::Button::new(format!("{}  Limpiar el disco", ic::BROOM))).clicked() {
             self.trabajar(&self.trabajo, ui.ctx(), |_| datos::limpiar());
         }
 
         ui.add_space(4.0);
         titulo(ui, "Respaldo");
-        nota(ui, "Guarda todo Android (apps, partidas, sesiones y archivos) en un solo archivo, para restaurarlo después o en otra laptop con ZYKRO. Cierra tus juegos antes de respaldar.");
         ui.horizontal(|ui| {
             if ui.add_enabled(!ocupado, egui::Button::new(format!("{}  Respaldar…", ic::DOWNLOAD_SIMPLE))).clicked() {
                 if let Some(destino) = elegir_archivo(true) {
@@ -731,12 +710,10 @@ impl Ajustes {
         titulo(ui, "Arquitecturas (ABI)");
         let abi = if self.abi.is_empty() { "…" } else { &self.abi };
         ui.label(RichText::new(abi).size(12.5).color(ICONO));
-        nota(ui, "Las apps hechas para teléfonos (ARM) corren con Houdini, el traductor de Intel, sobre el procesador de la laptop.");
 
         ui.add_space(4.0);
         titulo(ui, "Android Debug Bridge (ADB)");
         ui.checkbox(&mut self.borrador.adb, "Permitir conectarse con ADB");
-        nota(ui, "Para programadores y herramientas que usan adb (instalar desde la computadora, ver el registro, scrcpy).");
         if self.borrador.adb {
             ui.horizontal(|ui| {
                 let orden = "adb connect 127.0.0.1:5555";
@@ -863,9 +840,9 @@ fn actualizar() {
     }
 }
 
-/// Un modo de rendimiento como opción elegible: ícono, nombre y descripción.
+/// Un modo de rendimiento como opción elegible: ícono y nombre.
 fn opcion_modo(ui: &mut egui::Ui, modo: Modo, elegido: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
     let fondo = if elegido { FONDO_HOVER } else if resp.hovered() { FONDO_CONTROL } else { FONDO };
     ui.painter().rect_filled(rect, 6.0, fondo);
     if elegido {
@@ -880,8 +857,7 @@ fn opcion_modo(ui: &mut egui::Ui, modo: Modo, elegido: bool) -> egui::Response {
     let color = if elegido { ACENTO } else { ICONO };
     let y = rect.center().y;
     ui.painter().text(egui::pos2(rect.min.x + 20.0, y), Align2::CENTER_CENTER, glifo, FontId::proportional(17.0), color);
-    ui.painter().text(egui::pos2(rect.min.x + 40.0, y - 8.0), Align2::LEFT_CENTER, modo.nombre(), FontId::proportional(13.5), TEXTO);
-    ui.painter().text(egui::pos2(rect.min.x + 40.0, y + 9.0), Align2::LEFT_CENTER, modo.descripcion(), FontId::proportional(11.5), TENUE);
+    ui.painter().text(egui::pos2(rect.min.x + 40.0, y), Align2::LEFT_CENTER, modo.nombre(), FontId::proportional(13.5), TEXTO);
     resp
 }
 

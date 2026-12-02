@@ -42,15 +42,6 @@ impl Modo {
         }
     }
 
-    pub fn descripcion(self) -> &'static str {
-        match self {
-            Modo::Ahorro => "Menos calor y más batería. Android usa la mitad de los núcleos.",
-            Modo::Equilibrado => "Lo normal, pero la GPU no baja de la mitad de su velocidad (evita tirones).",
-            Modo::Rendimiento => "CPU y ventilador más fuertes, Android con prioridad, GPU a 3/4 como mínimo y, con cargador, el límite de energía al máximo.",
-            Modo::Ultra => "Todo al máximo: además la GPU no baja nunca de velocidad (en laptops puede quitarle energía al procesador).",
-        }
-    }
-
     fn perfil(self) -> &'static str {
         match self {
             Modo::Ahorro => "power-saver",

@@ -29,7 +29,7 @@ teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
   inclines) y la pestaña «Gamepad» de la puntería hace que el otro joystick gire la cámara con su
   propia sensibilidad y zona muerta. Mientras juegas un juego que usa el mando, el mando es de sus
   controles y no le llega a Android. Varios esquemas de controles por juego, que
-  se importan, exportan y cambian desde el menú rápido. Lee los mapas de SwagPlayer y QtScrcpy. La
+  se importan, exportan y cambian desde el menú rápido. Lee los mapas de QtScrcpy. La
   inclinación no está: este Android no tiene sensores.
 - **Puntería precisa:** el mouse se lee directo (evdev), con aceleración del mouse opcional (la curva
   de Windows), mirar alrededor y control de cuándo el dedo vuelve a empezar al salirse de la
@@ -124,7 +124,7 @@ teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
 1.95 o superior, Docker y las utilidades de ZYKRO. Configura los grupos `docker` e `input` y los
 permisos del ratón, los mandos y los modos de rendimiento (GPU y límite de energía), así que al jugar
 ZYKRO no pide contraseña. Conserva PulseAudio o PipeWire si el escritorio ya tiene sonido; si no,
-instala PipeWire. No necesitas SwagPlayer, Java ni el SDK de Android para instalar ZYKRO.
+instala PipeWire. No necesitas Java ni el SDK de Android para instalar ZYKRO.
 
 ## Instalar
 
@@ -230,23 +230,6 @@ y Google Play de sus fuentes públicas.
   (el mismo que usa Waydroid con waydroid_script) y le aplica el parche de Free Fire. El propio Houdini
   avisa al arrancar que su uso requiere una licencia de Intel. Las apps de Google (MindTheGapps)
   también son propietarias.
-
-## Si venías de la versión con SwagPlayer
-
-ZYKRO ya no usa nada de SwagPlayer. Tu Android anterior (el contenedor `redroid-redroid-1`, con sus
-apps y datos en el volumen `redroid_redroid_data`) queda intacto, pero apartado: el nuevo guarda sus
-datos en el volumen `zykro-android13-datos`. Para llevarte tus apps y sesiones, copia los datos antes
-de abrir ZYKRO por primera vez (el original no se toca):
-
-```bash
-docker run --rm -v redroid_redroid_data:/de -v zykro-android13-datos:/a alpine:3.20 cp -a /de/. /a/
-```
-
-Cuando ya no lo necesites, esto borra el Android anterior y libera unos 9 GB:
-
-```bash
-docker rm redroid-redroid-1 && docker volume rm redroid_redroid_data && docker rmi swagplayer-local:13.0.0-houdini geanswag/swagplayer:13.0.0
-```
 
 ## Licencia
 
