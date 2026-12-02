@@ -301,11 +301,11 @@ impl Ajustes {
         self.permiso_rendimiento(ui);
         let total = rendimiento::nucleos_totales();
         fila(ui, "Núcleos de la CPU", |ui| {
-            let actual = self.borrador.nucleos.map_or("Según el modo".to_string(), |n| format!("{n} de {total}"));
+            let actual = self.borrador.nucleos.map_or("Según el modo".to_string(), |n| n.min(total).to_string());
             egui::ComboBox::from_id_salt("nucleos").selected_text(actual).width(220.0).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.borrador.nucleos, None, "Según el modo");
                 for n in 1..=total {
-                    ui.selectable_value(&mut self.borrador.nucleos, Some(n), format!("{n} de {total}"));
+                    ui.selectable_value(&mut self.borrador.nucleos, Some(n), n.to_string());
                 }
             });
         });
