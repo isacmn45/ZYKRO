@@ -3040,6 +3040,9 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui-phosphor",
+ "egui-winit",
+ "egui_glow",
+ "glutin-winit",
  "libc",
  "libpulse-binding",
  "libpulse-simple-binding",
