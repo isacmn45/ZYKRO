@@ -81,7 +81,7 @@ const RESOLUCIONES: [(Orientacion, u32, u32, &str); 10] = [
 ];
 /// 360 en 1920×1080 deja a Android del mismo tamaño que BlueStacks (1280×720 a 240), pero más nítido.
 const DPIS: [(u32, &str); 5] =
-    [(160, "160 (bajo)"), (240, "240 (medio)"), (320, "320 (alto)"), (360, "360 (como BlueStacks en Full HD)"), (480, "480 (muy alto)")];
+    [(160, "160 (bajo)"), (240, "240 (medio)"), (320, "320 (alto)"), (360, "360 (Full HD)"), (480, "480 (muy alto)")];
 const FPS: [u32; 6] = [30, 60, 90, 120, 144, 240];
 const ESCALAS: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
 const REPOSITORIO: &str = "https://github.com/isacmn45/ZYKRO";

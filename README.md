@@ -3,7 +3,7 @@
 Emulador de Android para jugar en Linux, hecho para KDE Plasma en Wayland. Corre Android 13 en un
 contenedor [redroid](https://github.com/remote-android/redroid-doc) (código abierto), con traducción de
 apps ARM y Google Play, y le pone una ventana propia: la imagen directo desde la GPU, sonido, mapeo de
-teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entre la ventana y Android
+teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
 (el servidor de pantalla, toques y sonido) es de este repositorio.
 
 ## Qué tiene
@@ -16,27 +16,26 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
 - **Imagen sin comprimir y sin copias:** cada cuadro de Android llega como DMA-BUF y se dibuja directo
   desde la GPU. La ventana lleva su propio ritmo de cuadros con los avisos de KWin, para no sumar
   retraso.
-- **Mapeo de teclas para juegos con los controles de BlueStacks 5:** tocar el punto, toques
+- **Mapeo de teclas para juegos completo:** tocar el punto, toques
   repetidos, D-pad (con teclas para correr, velocidad, activación y zona muerta), apuntar y disparar,
-  mirada libre, script (mismos comandos que BlueStacks), deslizar, zoom, D-pad y habilidad MOBA
+  mirada libre, script, deslizar, zoom, D-pad y habilidad MOBA
   (lanzamiento rápido, automático o manual), rotar, desplazamiento de borde, desplazarse y rueda del
   mouse, cada uno con sus ajustes avanzados. Apuntar abre su propia ventana, «Ajustes de apuntar,
-  desplazar y disparar», con los campos de BlueStacks: iniciar/detener y suspender, sensibilidad X e Y,
+  desplazar y disparar», con: iniciar/detener y suspender, sensibilidad X e Y,
   «Ajustes» (los Tweaks), aceleración del mouse, punto de mira (estilo o imagen propia, tamaño, opacidad
   y color, y se arrastra), disparar con clic izquierdo, mirar alrededor y mostrar las teclas en
-  pantalla. **Con mando, como en BlueStacks:** cada tecla de cada control puede tener también un botón
+  pantalla. **Con mando:** cada tecla de cada control puede tener también un botón
   o una combinación del mando (como LB + X), el D-pad se mueve con un joystick (tan lejos como lo
   inclines) y la pestaña «Gamepad» de la puntería hace que el otro joystick gire la cámara con su
   propia sensibilidad y zona muerta. Mientras juegas un juego que usa el mando, el mando es de sus
   controles y no le llega a Android. Varios esquemas de controles por juego, que
   se importan, exportan y cambian desde el menú rápido. Lee los mapas de SwagPlayer y QtScrcpy. La
   inclinación no está: este Android no tiene sensores.
-- **Puntería como BlueStacks:** el mouse se lee directo (evdev) y la cámara usa la misma fórmula que
-  BlueStacks 5, así que la sensibilidad se siente igual. También hace como allá la aceleración del
-  mouse (la curva de Windows), mirar alrededor y cuándo el dedo vuelve a empezar al salirse de la
+- **Puntería precisa:** el mouse se lee directo (evdev), con aceleración del mouse opcional (la curva
+  de Windows), mirar alrededor y control de cuándo el dedo vuelve a empezar al salirse de la
   pantalla. Android no predice los toques (con los del mouse, la mira temblaba al frenar). `` ` ``
   suspende o activa la puntería.
-- **Pantalla inteligente** (activada, como el esquema «Smart» de BlueStacks): en Free Fire la puntería
+- **Pantalla inteligente** (activada): en Free Fire la puntería
   se pausa sola al abrir la mochila, los ajustes o el mapa, y vuelve al regresar al combate; la tecla de
   la puntería manda sobre la detección. Reconoce los iconos de saltar, agacharse y tumbarse del HUD
   de fábrica, en entrenamiento y en partida. Con los botones movidos a otro sitio, en vehículo o en
@@ -45,7 +44,7 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
   donde el juego puede tomarlo por el joystick. En las pruebas hizo que la cámara se sintiera trabada.
 - **Sonido** de Android y micrófono de la laptop para el chat de voz. En Configuración › Dispositivos
   se elige la entrada o se desactiva. La laptop captura mientras Android usa el micrófono.
-- **Configuración con las secciones de BlueStacks 5**, solo con lo que de verdad funciona aquí:
+- **Configuración por secciones**, solo con lo que de verdad funciona aquí:
   - *Rendimiento:* modos (perfil de energía, prioridad de Android y una velocidad mínima para la GPU
     Intel, que evita los tirones; en AMD, Ultra la deja al máximo; y en Rendimiento y Ultra, con el
     cargador conectado, sube el límite de energía de la CPU al máximo de la placa y al cerrar lo
@@ -70,8 +69,8 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
   No están la cámara ni el micrófono (este Android no los tiene) ni la memoria (Android comparte la de
   la laptop).
 - **Pantalla completa** con FPS y temperatura en una esquina; la ventana mantiene la proporción de la
-  imagen al cambiar de tamaño. La pantalla de carga es un cielo con planetas, como la de BlueStacks.
-- **Pantalla de inicio propia**, al estilo de BlueStacks 5 y compacta: buscador, tus apps y juegos, y
+  imagen al cambiar de tamaño. La pantalla de carga es un cielo con planetas.
+- **Pantalla de inicio propia**, compacta: buscador, tus apps y juegos, y
   una carpeta con las del sistema. Mantener presionado un espacio vacío abre los **fondos de
   pantalla**: doce fondos de ZYKRO, una imagen de tu computadora o una de la galería de Android
   (se recorta sola a la pantalla y respeta las fotos giradas del celular).
@@ -92,8 +91,7 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
   La lista está en `SOBRANTES` (`zykro/src/android.rs`); para devolver una app, sácala de
   ahí y corre `docker exec zykro-android cmd package install-existing <paquete>`.
 - **Panel de notificaciones propio**, compacto como el de Android 4 y con el tema de ZYKRO: se baja
-  arrastrando desde el borde de arriba de la imagen (Android no muestra barra de estado, como en
-  BlueStacks), la cubre entera y se sube arrastrándolo hacia arriba (o con Atrás o Esc).
+  arrastrando desde el borde de arriba de la imagen (Android no muestra barra de estado), la cubre entera y se sube arrastrándolo hacia arriba (o con Atrás o Esc).
   Interruptores (avión, no molestar, girar, captura, ajustes), volumen y las notificaciones en
   tarjetas, que se abren, se quitan o se borran todas. El panel moderno de Android sigue a un toque,
   para la música o responder mensajes.
@@ -216,7 +214,7 @@ cadencia del juego y de la captura en Android. ZYKRO configura Android a 60 FPS 
 | `config/keymap/` | Nuestro mapeo de teclas para Free Fire. |
 | `desktop/` | Acceso directo e ícono de ZYKRO. |
 
-No se incluye ningún binario de Houdini (Intel), Google ni BlueStacks: `imagen/construir.sh` baja Houdini
+No se incluye ningún binario de Houdini (Intel) ni Google: `imagen/construir.sh` baja Houdini
 y Google Play de sus fuentes públicas.
 
 ## Avisos
@@ -256,5 +254,5 @@ ZYKRO es software libre con licencia [MIT](LICENSE): puedes usarlo, copiarlo, mo
 repartirlo como quieras, también dentro de otros proyectos, siempre que conserves el aviso de copyright
 y la licencia. Se entrega tal cual, sin garantías.
 
-La licencia cubre el código de este repositorio. Android, Google Play, Houdini, BlueStacks y Free Fire
+La licencia cubre el código de este repositorio. Android, Google Play, Houdini y Free Fire
 son de sus respectivos dueños.

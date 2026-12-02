@@ -1401,7 +1401,7 @@ impl Editor {
 
     fn propiedades_apuntar(&mut self, ui: &mut egui::Ui) {
         titulo(ui, ic::CROSSHAIR, "Apuntar y disparar");
-        nota(ui, "Sus ajustes están en la ventana «Ajustes de apuntar, desplazar y disparar», como en BlueStacks.");
+        nota(ui, "Sus ajustes están en la ventana «Ajustes de apuntar, desplazar y disparar».");
         if !self.ajustes_apuntar && ui.button(format!("{}  Abrir los ajustes", ic::GEAR)).clicked() {
             self.ajustes_apuntar = true;
         }
@@ -1486,7 +1486,7 @@ impl Editor {
                             ui.checkbox(&mut r.proteger, "").on_hover_text("Evita que el juego tome el dedo de la cámara por el joystick y el personaje camine solo: vuelve a poner la cámara al empezar a moverte y cuando queda a la izquierda o fuera de la pantalla.");
                         });
                         fila(ui, "Pantalla inteligente", |ui| {
-                            ui.checkbox(&mut r.inteligente, "").on_hover_text("Pausa la puntería sola mientras el juego muestra un menú (la mochila, los ajustes, el mapa grande…) y la reanuda al volver al combate, como el esquema Smart de BlueStacks. Por ahora solo en Free Fire.");
+                            ui.checkbox(&mut r.inteligente, "").on_hover_text("Pausa la puntería sola mientras el juego muestra un menú (la mochila, los ajustes, el mapa grande…) y la reanuda al volver al combate. Por ahora solo en Free Fire.");
                         });
                         fila(ui, "Ajustes", |ui| {
                             ui.add(egui::DragValue::new(&mut r.tweaks).range(0..=999_999_999)).on_hover_text(AYUDA_AJUSTES);
@@ -1690,7 +1690,7 @@ fn pestana(ui: &mut egui::Ui, elegida: bool, texto: &str) -> bool {
 }
 
 /// Lo que hace cada bit de «Ajustes» (los `Tweaks` de BlueStacks) que ZYKRO entiende.
-const AYUDA_AJUSTES: &str = "Comportamientos de BlueStacks, sumados (los «Tweaks»).\n\
+const AYUDA_AJUSTES: &str = "Comportamientos del dedo de la cámara, sumados.\n\
     0: lo normal: al salirse de la pantalla, el dedo vuelve a empezar en X, Y.\n\
     16450: el de Free Fire (2 + 64 + 16384).\n\
     1: vuelve a empezar cada 200 ms.\n\
@@ -1703,7 +1703,7 @@ const AYUDA_AJUSTES: &str = "Comportamientos de BlueStacks, sumados (los «Tweak
     1024: no pasa de la mitad hacia arriba.\n\
     2048: espera 20 ms antes de volver a bajar el dedo.\n\
     8192: límites a los lados (los del archivo).\n\
-    16384: la curva de BlueStacks para Free Fire.";
+    16384: la curva especial para Free Fire.";
 
 /// Una rejilla de dos columnas (nombre y valor), como los ajustes de BlueStacks.
 fn rejilla(ui: &mut egui::Ui, id: &str, contenido: impl FnOnce(&mut egui::Ui)) {
