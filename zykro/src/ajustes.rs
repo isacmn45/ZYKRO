@@ -400,9 +400,6 @@ impl Ajustes {
             ui.selectable_value(&mut self.borrador.cursor_zykro, true, "De ZYKRO");
         });
         nota(ui, "El de ZYKRO es más grande y morado, con borde blanco: se ve sobre cualquier juego.");
-        ui.add_space(4.0);
-        ui.checkbox(&mut self.borrador.imagen_inmediata, "Imagen inmediata en pantalla completa (para competir)");
-        nota(ui, "Cada imagen de Android sale en cuanto llega, sin esperar el refresco del monitor: la cámara responde antes y no se pierden cuadros. A cambio, a veces puede verse una línea de corte. Usa KDE u otro escritorio que permita «tearing» en pantalla completa. Se aplica al guardar.");
     }
 
     fn graficos(&mut self, ui: &mut egui::Ui) {

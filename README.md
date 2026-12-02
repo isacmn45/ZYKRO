@@ -69,9 +69,6 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
 
   No están la cámara ni el micrófono (este Android no los tiene) ni la memoria (Android comparte la de
   la laptop).
-- **Imagen inmediata** (opcional, Configuración › Pantalla): en pantalla completa cada cuadro sale sin
-  esperar el refresco del monitor, con menos retraso y sin cuadros perdidos; puede verse una línea de
-  corte.
 - **Pantalla completa** con FPS y temperatura en una esquina; la ventana mantiene la proporción de la
   imagen al cambiar de tamaño. La pantalla de carga es un cielo con planetas, como la de BlueStacks.
 - **Pantalla de inicio propia**, al estilo de BlueStacks 5 y compacta: buscador, tus apps y juegos, y

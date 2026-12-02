@@ -1641,7 +1641,6 @@ impl eframe::App for Zykro {
         self.contar_fps();
 
         let pantalla_completa = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-        ritmo::imagen_inmediata(pantalla_completa && self.estado.lock().unwrap().config.imagen_inmediata);
         let en_borde = self.orillas(ctx);
         self.ajustar_proporcion(ctx);
         self.actualizar_mapeo(ctx);
