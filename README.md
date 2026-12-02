@@ -152,9 +152,9 @@ sin cambiar tu toolchain predeterminado. Después compila ZYKRO, lo copia a `~/.
    baja una vez Houdini 14 y MindTheGapps (unos 270 MB, verificados con su SHA-256) y les suma el
    servidor de ZYKRO.
 
-El contenedor lo crea ZYKRO la primera vez que lo abres. Si se agregaron permisos, **cierra la sesión
-de Linux y vuelve a entrar antes de abrir ZYKRO**: el instalador puede terminar de preparar Docker
-en esa primera ejecución, aunque los grupos nuevos todavía no estén activos en tu sesión.
+El contenedor lo crea ZYKRO la primera vez que lo abres. No hace falta reiniciar ni cerrar sesión: si
+se agregaron grupos, el instalador da además permiso directo a la sesión actual. Solo si eso no se
+puede, el instalador lo avisa y hay que cerrar la sesión de Linux y volver a entrar.
 
 Puedes volver a correrlo después de actualizar el repositorio. Con `--sin-android` omite la
 preparación de Android; con `--sin-dependencias` usa las herramientas y permisos que ya hayas

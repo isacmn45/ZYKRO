@@ -75,6 +75,15 @@ if [ "$ANDROID" = 1 ]; then
     sh preparar-android.sh
 fi
 
+# Si se agregaron grupos, dar acceso ya mismo para no tener que cerrar sesión.
+if [ "${ZYKRO_REINICIAR_SESION:-0}" = 1 ]; then
+    set -- /dev/uinput /dev/input/event*
+    [ "$ANDROID" = 0 ] || set -- "$@" /var/run/docker.sock
+    if zykro_acceso_inmediato "$@" && { [ "$ANDROID" = 0 ] || docker info >/dev/null 2>&1; }; then
+        ZYKRO_REINICIAR_SESION=0
+    fi
+fi
+
 echo
 echo "Listo. Abre ZYKRO desde su ícono."
 if [ "${ZYKRO_REINICIAR_SESION:-0}" = 1 ]; then

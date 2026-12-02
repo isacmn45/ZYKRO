@@ -40,7 +40,7 @@ zykro_paquetes() {
     # Los APK y el servidor Java ya vienen compilados: no hacen falta Java ni el SDK de Android.
     case "$ZYKRO_FAMILIA" in
         arch)
-            ZYKRO_PAQUETES='gcc make binutils pkgconf glibc git curl ca-certificates kmod util-linux shadow
+            ZYKRO_PAQUETES='acl gcc make binutils pkgconf glibc git curl ca-certificates kmod util-linux shadow
                 wayland libxkbcommon libxkbcommon-x11 libx11 libxcursor libxi libxrandr
                 mesa libglvnd vulkan-icd-loader vulkan-intel vulkan-radeon libpulse
                 xdg-utils xdg-user-dirs desktop-file-utils libnotify pciutils polkit
@@ -50,7 +50,7 @@ zykro_paquetes() {
             ZYKRO_AUDIO='pipewire pipewire-pulse wireplumber'
             ;;
         debian)
-            ZYKRO_PAQUETES='build-essential pkg-config libc6-dev git curl ca-certificates kmod util-linux passwd
+            ZYKRO_PAQUETES='acl build-essential pkg-config libc6-dev git curl ca-certificates kmod util-linux passwd
                 libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
                 libegl-dev libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers libpulse-dev pulseaudio-utils
                 xdg-utils xdg-user-dirs desktop-file-utils libnotify-bin pciutils pkexec
@@ -63,7 +63,7 @@ zykro_paquetes() {
             ZYKRO_AUDIO='pipewire pipewire-pulse wireplumber'
             ;;
         fedora)
-            ZYKRO_PAQUETES='gcc gcc-c++ make binutils pkgconf-pkg-config glibc-static git curl ca-certificates kmod util-linux shadow-utils
+            ZYKRO_PAQUETES='acl gcc gcc-c++ make binutils pkgconf-pkg-config glibc-static git curl ca-certificates kmod util-linux shadow-utils
                 wayland-devel libxkbcommon-devel libxkbcommon-x11-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel
                 mesa-libEGL-devel mesa-dri-drivers mesa-vulkan-drivers pulseaudio-libs-devel pulseaudio-utils
                 xdg-utils xdg-user-dirs desktop-file-utils libnotify pciutils polkit
@@ -208,6 +208,21 @@ FIN
     zykro_raiz udevadm trigger --subsystem-match=drm --subsystem-match=powercap --action=change || return 1
     zykro_raiz udevadm trigger --subsystem-match=input || return 1
     zykro_raiz udevadm trigger --subsystem-match=misc --sysname-match=uinput
+}
+
+zykro_acceso_inmediato() {
+    # Linux solo aplica los grupos nuevos al volver a iniciar sesión. Este permiso directo (ACL) sobre
+    # los dispositivos de $@ vale ya, así no hay que cerrar sesión ni reiniciar; desde el siguiente
+    # inicio de sesión valen los grupos.
+    command -v setfacl >/dev/null 2>&1 || return 1
+    zykro_total=$#
+    while [ "$zykro_total" -gt 0 ]; do
+        zykro_nodo=$1
+        shift
+        if [ -e "$zykro_nodo" ]; then set -- "$@" "$zykro_nodo"; fi
+        zykro_total=$((zykro_total - 1))
+    done
+    [ "$#" = 0 ] || zykro_raiz setfacl -m "u:$(id -un):rw" "$@"
 }
 
 zykro_dependencias() {

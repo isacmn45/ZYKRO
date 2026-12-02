@@ -277,6 +277,20 @@ class Instalador(unittest.TestCase):
         self.assertIn(['-H', 'docker', 'build', '-q', '.'], args)
         self.assertIn(['build', '--release', '--locked'], [o['args'] for o in self.ordenes() if o['command'] == 'cargo'])
 
+    def test_grupos_nuevos_no_obligan_a_cerrar_sesion(self):
+        root = self.fixture()
+        # Los grupos todavía no están en la sesión, pero el permiso directo deja usar Docker ya.
+        env = dict(self.env, MOCK_DATABASE_GROUPS='users', MOCK_SESSION_GROUPS='users')
+        p = subprocess.run(['sh', 'instalar.sh'], cwd=root, env=env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn('cierra tu sesión', p.stdout)
+
+    def test_acceso_inmediato_solo_a_lo_que_existe(self):
+        nodo = self.base / 'event0'
+        nodo.write_text('')
+        self.ejecutar(f'zykro_acceso_inmediato "{nodo}" "{self.base}/no-existe"')
+        self.assertEqual([o['args'] for o in self.ordenes()], [['setfacl', '-m', 'u:prueba:rw', str(nodo)]])
+
     def test_ubuntu_instala_el_modulo_binder_del_kernel_actual(self):
         root = self.fixture()
         (root / 'os-release').write_text('ID=ubuntu\nID_LIKE=debian\n')
