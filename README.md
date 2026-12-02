@@ -112,7 +112,7 @@ el resultado puede cambiar, y que un juego funcione no garantiza que acepte la c
 | Juego | Estado | Notas |
 |---|---|---|
 | Free Fire | Funciona | Campo de entrenamiento y partidas. En modo Battle Royale puede haber tirones. |
-| My Boy! (emulador de Game Boy Advance) | Funciona | 60 FPS con sonido. El juego en red por Wi-Fi no funciona: Android ve una conexión por cable. |
+| My Boy! (emulador de Game Boy Advance) | Funciona | 60 FPS con sonido y con mando conectado. El juego en red por Wi-Fi no funciona: Android ve una conexión por cable. |
 | Call of Duty: Mobile | No compatible | Se cierra solo durante la presentación. |
 
 ## Requisitos
