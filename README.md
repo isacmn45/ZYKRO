@@ -104,6 +104,17 @@ teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
 - **Reiniciar:** el diálogo de cierre permite cancelar, cerrar o reiniciar ZYKRO y Android.
   Reiniciar conserva las apps, datos y configuración, y carga el ejecutable instalado más reciente.
 
+## Juegos probados
+
+Probados en una laptop con CPU de 8 hilos y gráfica Intel Iris Xe (diciembre de 2026). En otro equipo
+el resultado puede cambiar, y que un juego funcione no garantiza que acepte la cuenta.
+
+| Juego | Estado | Notas |
+|---|---|---|
+| Free Fire | Funciona | Campo de entrenamiento y partidas. En modo Battle Royale puede haber tirones. |
+| My Boy! (emulador de Game Boy Advance) | Funciona | 60 FPS con sonido. El juego en red por Wi-Fi no funciona: Android ve una conexión por cable. |
+| Call of Duty: Mobile | No compatible | Se cierra solo durante la presentación. |
+
 ## Requisitos
 
 - Linux **x86_64** con systemd y acceso a `sudo`. Probado con KDE Plasma 6 en Wayland, en CachyOS.
