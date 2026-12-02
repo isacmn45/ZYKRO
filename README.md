@@ -38,9 +38,9 @@ teclas y una puntería que se siente como la de BlueStacks. Todo lo que hay entr
   suspende o activa la puntería.
 - **Pantalla inteligente** (activada, como el esquema «Smart» de BlueStacks): en Free Fire la puntería
   se pausa sola al abrir la mochila, los ajustes o el mapa, y vuelve al regresar al combate; la tecla de
-  la puntería manda sobre la detección. Reconoce el HUD por unas zonas de la pantalla tomadas del campo
-  de entrenamiento en español con el HUD de fábrica del autor; en otros modos, idiomas o posiciones del
-  HUD está sin probar y se puede desactivar en los ajustes de la puntería.
+  la puntería manda sobre la detección. Reconoce los iconos de saltar, agacharse y tumbarse del HUD
+  de fábrica, en entrenamiento y en partida. Con los botones movidos a otro sitio, en vehículo o en
+  paracaídas está sin probar; se puede desactivar en los ajustes de la puntería.
 - **Proteger el movimiento** (opcional, desactivado): vuelve a poner el dedo de la cámara cuando queda
   donde el juego puede tomarlo por el joystick. En las pruebas hizo que la cámara se sintiera trabada.
 - **Sonido** de Android y micrófono de la laptop para el chat de voz. En Configuración › Dispositivos

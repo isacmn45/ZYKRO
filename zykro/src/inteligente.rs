@@ -4,8 +4,9 @@
 //! BlueStacks lo hace con 134 detecciones dentro de su motor gráfico (identifica los dibujos del
 //! juego por el CRC de su textura), que aquí no se pueden usar. ZYKRO mira la imagen: unos pocos
 //! marcadores, cada uno una región pequeña de la pantalla con su firma (la luminosidad en 16 × 16
-//! celdas) de cuando el juego se ve bien.
-//! - `Requerido`: algo opaco del HUD de combate (como el cartel «Ajustes rápidos» o el cuadro del arma). Si no se ve ninguno, hay un menú encima.
+//! celdas) de cuando el juego se ve bien. Se compara la forma del dibujo, no su brillo.
+//! - `Requerido`: el icono de un botón de combate (saltar, agacharse, tumbarse…), que está igual en
+//!   el entrenamiento y en partida. Si no se ve ninguno, hay un menú encima.
 //! - `Bloqueo`: algo que solo aparece sobre el combate (como la X naranja que cierra el mapa grande).
 //!
 //! Las firmas de `inteligente_firmas.rs` salen de capturas reales (`cargo test marcadores -- --ignored
@@ -82,9 +83,25 @@ pub fn firma(ancho: usize, alto: usize, region: Region, pixel: impl Fn(usize, us
     salida
 }
 
-/// Diferencia media entre dos firmas, de 0 (iguales) a 1.
+/// Cuánto se diferencia la forma de dos firmas: 1 − correlación (0 = el mismo dibujo). No cambia con
+/// el brillo ni el contraste, así que un icono sobre un botón translúcido se reconoce con cualquier
+/// fondo. Una zona lisa (sin dibujo) no se parece a nada.
 pub fn distancia(a: &Firma, b: &Firma) -> f32 {
-    a.iter().zip(b).map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs()).sum::<u32>() as f32 / (255.0 * a.len() as f32)
+    let media = |f: &Firma| f.iter().map(|v| *v as f32).sum::<f32>() / f.len() as f32;
+    let (ma, mb) = (media(a), media(b));
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (*x as f32 - ma, *y as f32 - mb);
+        ab += x * y;
+        aa += x * x;
+        bb += y * y;
+    }
+    // Desviación de menos de 5 niveles de gris: no hay dibujo que comparar.
+    let lisa = 25.0 * a.len() as f32;
+    if aa < lisa || bb < lisa {
+        return 1.0;
+    }
+    (1.0 - ab / (aa * bb).sqrt()).max(0.0)
 }
 
 /// Lleva la cuenta de si hay un menú encima, con sus esperas.
@@ -148,11 +165,11 @@ impl Detector {
             return false;
         }
         let (mut hud, mut bloqueo) = (false, false);
-        let mut distancias = [0f32; 4];
+        let mut distancias = [1f32; 8];
         let inicio = Instant::now();
         for (i, m) in marcadores.iter().enumerate() {
             let d = distancia(&buffer.firma(m.region), &m.firma);
-            distancias[i.min(3)] = d;
+            distancias[i.min(7)] = d;
             let visto = d <= m.tolerancia;
             match m.rol {
                 Rol::Requerido => hud |= visto,
@@ -164,8 +181,8 @@ impl Detector {
         if self.anotado.is_none_or(|(e, t)| e != estado || (!hud && ahora.duration_since(t) >= Duration::from_secs(1))) {
             self.anotado = Some((estado, ahora));
             crate::diagnostico::anotar(format_args!(
-                "D hud={} bloqueo={} dist={:.3} {:.3} {:.3} us={}",
-                hud as u8, bloqueo as u8, distancias[0], distancias[1], distancias[2], inicio.elapsed().as_micros()
+                "D hud={} bloqueo={} dist={:.2?} us={}",
+                hud as u8, bloqueo as u8, &distancias[..marcadores.len().min(8)], inicio.elapsed().as_micros()
             ));
         }
         self.paso(ahora, hud, bloqueo)
@@ -193,7 +210,10 @@ mod pruebas {
         assert!(distancia(&a, &b) < 0.04, "{}", distancia(&a, &b));
         let vacio = firma(1280, 720, region, imagen(1280, 720, |_, _| 40));
         assert!(distancia(&a, &vacio) > 0.2);
-        assert_eq!(distancia(&a, &a), 0.0);
+        assert!(distancia(&a, &a) < 1e-4);
+        // El mismo dibujo con otro brillo y contraste sigue siendo el mismo.
+        let tenue = firma(1280, 720, region, imagen(1280, 720, |x, y| dibujo(x, y) / 2 + 60));
+        assert!(distancia(&a, &tenue) < 0.02, "{}", distancia(&a, &tenue));
     }
 
     #[test]
@@ -255,16 +275,21 @@ mod pruebas {
             Some((info.width as usize, info.height as usize, datos.chunks_exact(canales).flat_map(|p| [p[0], p[1], p[2]]).collect()))
         };
         // Nombre, rol, región en píxeles de 1280 × 720, captura de referencia y tolerancia.
-        let definiciones: [(&str, Rol, (f32, f32, f32, f32), &str, f32); 3] = [
-            ("Banner Ajustes rapidos", Rol::Requerido, (545.0, 3.0, 190.0, 30.0), "HUD", 0.08),
-            ("Cuadro del arma", Rol::Requerido, (1153.0, 35.0, 125.0, 82.0), "HUD", 0.15),
-            ("X naranja del mapa", Rol::Bloqueo, (1203.0, 33.0, 44.0, 40.0), "mapa", 0.06),
+        let definiciones: [(&str, Rol, (f32, f32, f32, f32), &str, f32); 5] = [
+            ("Saltar", Rol::Requerido, (1206.0, 489.0, 32.0, 34.0), "HUD", 0.2),
+            ("Agacharse", Rol::Requerido, (1205.0, 632.0, 34.0, 34.0), "HUD", 0.2),
+            ("Tumbarse", Rol::Requerido, (1093.0, 636.0, 38.0, 28.0), "HUD", 0.2),
+            ("Boton central", Rol::Requerido, (990.0, 634.0, 32.0, 30.0), "HUD", 0.2),
+            ("X naranja del mapa", Rol::Bloqueo, (1203.0, 33.0, 44.0, 40.0), "mapa", 0.1),
         ];
-        let pantallas: Vec<(String, (usize, usize, Vec<u8>))> = std::fs::read_dir(&carpeta)
-            .unwrap()
-            .flatten()
-            .filter_map(|e| {
-                let nombre = e.path().file_stem()?.to_str()?.to_string();
+        let pantallas: Vec<(String, (usize, usize, Vec<u8>))> = ["", "juego", "partida"]
+            .iter()
+            .filter_map(|sub| std::fs::read_dir(carpeta.join(sub)).ok().map(|d| (sub, d)))
+            .flat_map(|(sub, d)| d.flatten().map(move |e| (sub, e.path())))
+            .filter(|(_, r)| r.extension().is_some_and(|x| x == "png"))
+            .filter_map(|(sub, r)| {
+                let nombre = r.file_stem()?.to_str()?.to_string();
+                let nombre = if sub.is_empty() { nombre } else { format!("{sub}/{nombre}") };
                 Some((nombre.clone(), leer(&nombre)?))
             })
             .collect();
@@ -289,7 +314,7 @@ mod pruebas {
             writeln!(lista, "    Marcador {{ nombre: {nombre:?}, rol: Rol::{rol:?}, region: {region:?}, firma: {constante}, tolerancia: {tolerancia:?} }},").unwrap();
         }
         let codigo = codigo.replace("use crate::inteligente::{Marcador, Rol};", "use crate::inteligente::{Firma, Marcador, Rol};");
-        let codigo = format!("{codigo}\npub const FREE_FIRE: [Marcador; 3] = [\n{lista}];\n");
+        let codigo = format!("{codigo}\npub const FREE_FIRE: [Marcador; 5] = [\n{lista}];\n");
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/inteligente_firmas.rs"), codigo).unwrap();
     }
 }
