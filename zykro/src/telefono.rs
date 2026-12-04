@@ -19,7 +19,7 @@ pub struct Perfil {
 
 /// El primero es con el que se crea Android.
 #[rustfmt::skip]
-pub const PERFILES: [Perfil; 6] = [
+pub const PERFILES: [Perfil; 7] = [
     Perfil { nombre: "Sony Xperia 1 V", marca: "Sony", fabricante: "Sony", modelo: "XQ-DQ72", producto: "XQ-DQ72", dispositivo: "XQ-DQ72",
         huella: "Sony/XQ-DQ72/XQ-DQ72:13/67.0.A.4.51/067000A004005100:user/release-keys",
         descripcion: "XQ-DQ72-user 13 67.0.A.4.51 067000A004005100 release-keys" },
@@ -38,6 +38,12 @@ pub const PERFILES: [Perfil; 6] = [
     Perfil { nombre: "Google Pixel 7 Pro", marca: "google", fabricante: "Google", modelo: "Pixel 7 Pro", producto: "cheetah", dispositivo: "cheetah",
         huella: "google/cheetah/cheetah:13/TQ3A.230901.001/10750268:user/release-keys",
         descripcion: "cheetah-user 13 TQ3A.230901.001 10750268 release-keys" },
+    // Free Fire ofrece 120 FPS con este modelo. Solo cambian marca, fabricante y modelo, como en la
+    // receta que usan otros emuladores; la huella real de este equipo no la tenemos y sigue la del
+    // primer perfil.
+    Perfil { nombre: "realme 14 5G (RMX5070)", marca: "realme", fabricante: "realme", modelo: "RMX5070", producto: "XQ-DQ72", dispositivo: "XQ-DQ72",
+        huella: "Sony/XQ-DQ72/XQ-DQ72:13/67.0.A.4.51/067000A004005100:user/release-keys",
+        descripcion: "XQ-DQ72-user 13 67.0.A.4.51 067000A004005100 release-keys" },
 ];
 
 /// Las particiones que también anuncian el teléfono (`ro.product.<particion>.*`).

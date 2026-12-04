@@ -64,7 +64,8 @@ teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
     Android en el escritorio, accesos directos de las apps en el menú de la laptop y la carpeta de
     capturas.
   - *Teléfono:* el modelo que dice ser Android (Sony Xperia 1 V, Galaxy S23 Ultra, ROG Phone 7,
-    OnePlus 11, Xiaomi 13 Pro, Pixel 7 Pro; todos con Android 13 y la huella de una versión real) y la
+    OnePlus 11, Xiaomi 13 Pro, Pixel 7 Pro, con Android 13 y la huella de una versión real; y realme 14 5G, que solo cambia marca y
+    modelo) y la
     operadora de telefonía.
   - *Atajos:* las teclas de cada acción (ocultar ZYKRO, captura, volumen, inicio, controles…).
   - *Datos del usuario:* limpieza del disco y respaldo y restauración de todo Android en un archivo.
@@ -117,9 +118,15 @@ el resultado puede cambiar, y que un juego funcione no garantiza que acepte la c
 
 | Juego | Estado | Notas |
 |---|---|---|
-| Free Fire | Funciona | Campo de entrenamiento y partidas. En modo Battle Royale puede haber tirones. |
+| Free Fire | Funciona | Campo de entrenamiento y partidas. En modo Battle Royale puede haber tirones. Con el teléfono «realme 14 5G» ofrece 120 FPS (ver abajo). |
 | My Boy! (emulador de Game Boy Advance) | Funciona | 60 FPS con sonido y con mando conectado. El juego en red por Wi-Fi no funciona: Android ve una conexión por cable. |
 | Call of Duty: Mobile | No compatible | Se cierra solo durante la presentación. |
+
+**Free Fire a 120 FPS:** en Configuración › Teléfono elige **realme 14 5G (RMX5070)** y en
+Rendimiento pon **FPS máximos en 120**; después **desinstala y vuelve a instalar Free Fire** (borrar la
+caché no bastó) y activa la opción en los ajustes del juego. En una Intel i7-1185G7 pasó de 60 a unos
+114 FPS en entrenamiento, con el cargador puesto y la laptop más caliente. Cambiar el teléfono que
+anuncia Android puede no gustarle a un juego: el riesgo para la cuenta es tuyo.
 
 ## Requisitos
 
