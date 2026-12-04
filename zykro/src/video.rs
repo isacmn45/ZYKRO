@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, IoSliceMut, Read};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -158,6 +158,39 @@ pub static NUEVO: AtomicBool = AtomicBool::new(false);
 /// Cuadros como máximo en la cola: si se acumulan más, se tiran los viejos para no sumar retraso.
 const MAX_COLA: usize = 2;
 
+/// Android está mandando bastantes más cuadros de los que muestra el monitor (un juego a 90 o 120):
+/// la ventana toma siempre el más nuevo en vez de ir en orden, para no mostrar uno ya viejo.
+pub static RAPIDO: AtomicBool = AtomicBool::new(false);
+
+/// Cuadros recibidos de Android desde la última vez que se contaron (el contador de FPS).
+pub static RECIBIDOS: AtomicU32 = AtomicU32::new(0);
+
+/// Cada cuánto llegan los cuadros, suavizado: así la irregularidad de un juego a 60 no lo hace
+/// pasar por rápido.
+struct Cadencia {
+    antes: Option<Instant>,
+    media_ms: f32,
+}
+
+impl Cadencia {
+    fn nueva() -> Self {
+        Cadencia { antes: None, media_ms: 16.7 }
+    }
+
+    /// Anota un cuadro y dice si van llegando a más de unos 67 por segundo.
+    fn llegada(&mut self, ahora: Instant) -> bool {
+        if let Some(antes) = self.antes {
+            let ms = ahora.duration_since(antes).as_secs_f32() * 1000.0;
+            // Una pausa (pantalla quieta, carga) no dice nada del ritmo del juego.
+            if ms < 60.0 {
+                self.media_ms += (ms - self.media_ms) * 0.08;
+            }
+        }
+        self.antes = Some(ahora);
+        self.media_ms < 15.0
+    }
+}
+
 /// Muestra del hilo de recepción, antes de que la ventana consuma la cola (`ZYKRO_RITMO=1`).
 struct MedidaRecepcion {
     desde: Instant,
@@ -238,6 +271,7 @@ pub fn recibir_cuadros(socket: UnixStream, destino: Compartido, mut nuevo: impl 
     let mut buffers: HashMap<u32, Arc<Buffer>> = HashMap::new();
     let mut paquete = [0u8; 64];
     let mut medida = std::env::var_os("ZYKRO_RITMO").map(|_| MedidaRecepcion::nueva(Instant::now()));
+    let mut cadencia = Cadencia::nueva();
     loop {
         let (n, mut fds) = recibir(&socket, &mut paquete)?;
         if n == 0 {
@@ -278,6 +312,8 @@ pub fn recibir_cuadros(socket: UnixStream, destino: Compartido, mut nuevo: impl 
                 let copiado = copia.is_some();
                 let mut cola = destino.lock().unwrap();
                 let llegada = Instant::now();
+                RAPIDO.store(cadencia.llegada(llegada), Ordering::Relaxed);
+                RECIBIDOS.fetch_add(1, Ordering::Relaxed);
                 cola.push_back(Cuadro { buffer: b.clone(), copia, llegada, recibido });
                 let descartados = cola.len().saturating_sub(MAX_COLA);
                 while cola.len() > MAX_COLA {
@@ -298,6 +334,25 @@ pub fn recibir_cuadros(socket: UnixStream, destino: Compartido, mut nuevo: impl 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn solo_un_juego_por_encima_de_la_pantalla_cuenta_como_rapido() {
+        let ritmo = |intervalos: &[u64]| {
+            let (mut c, mut t) = (Cadencia::nueva(), Instant::now());
+            let mut rapido = false;
+            for i in 0..200 {
+                t += Duration::from_micros(intervalos[i % intervalos.len()]);
+                rapido = c.llegada(t);
+            }
+            rapido
+        };
+        // 60 por segundo con irregularidad, incluso con dos casi juntos de vez en cuando.
+        assert!(!ritmo(&[16_700]));
+        assert!(!ritmo(&[25_000, 8_400, 16_700, 16_700]));
+        // 120 y 90 por segundo.
+        assert!(ritmo(&[8_300]));
+        assert!(ritmo(&[11_100]));
+    }
     use std::io::{IoSlice, Write};
     use nix::sys::socket::{sendmsg, socketpair, ControlMessage};
 

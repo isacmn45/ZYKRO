@@ -290,7 +290,6 @@ struct Zykro {
     /// Scroll con la rueda o el touchpad, imitado arrastrando un dedo.
     rueda: rueda::Rueda,
     fps: u32,
-    cuadros_seg: u32,
     inicio_seg: Instant,
     ajustes: ajustes::Ajustes,
     /// Ajustes de Android de ZYKRO (el botón «Ajustes» del panel de notificaciones).
@@ -439,7 +438,6 @@ impl Zykro {
             desde_borde: None,
             rueda: rueda::Rueda::default(),
             fps: 0,
-            cuadros_seg: 0,
             inicio_seg: Instant::now(),
             ajustes: ajustes::Ajustes::new(),
             ajustes_android: ajustes_android::AjustesAndroid::new(),
@@ -1130,6 +1128,12 @@ impl Zykro {
             if cola.len() > 1 && atrasado {
                 cola.pop_front();
             }
+            // Con el juego por encima del monitor, solo importa el último cuadro.
+            if video::RAPIDO.load(Ordering::Relaxed) {
+                while cola.len() > 1 {
+                    cola.pop_front();
+                }
+            }
             let cuadro = cola.pop_front();
             video::NUEVO.store(!cola.is_empty(), Ordering::Relaxed);
             (cuadro, !cola.is_empty())
@@ -1163,14 +1167,16 @@ impl Zykro {
             self.rueda_acumulada = 0.0;
         }
         self.cuadro = Some(cuadro);
-        self.cuadros_seg += 1;
         Some(tiempos)
     }
 
     fn contar_fps(&mut self) {
-        if self.inicio_seg.elapsed() >= Duration::from_secs(1) {
-            self.fps = self.cuadros_seg;
-            self.cuadros_seg = 0;
+        let paso = self.inicio_seg.elapsed();
+        if paso >= Duration::from_secs(1) {
+            // Los cuadros que entrega Android, no los que dibuja la ventana: con un juego a 120 en
+            // un monitor de 60 se ven 60, pero cada uno es el más reciente.
+            let cuadros = video::RECIBIDOS.swap(0, Ordering::Relaxed);
+            self.fps = (f64::from(cuadros) / paso.as_secs_f64()).round() as u32;
             self.inicio_seg = Instant::now();
         }
     }
