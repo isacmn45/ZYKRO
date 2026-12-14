@@ -117,8 +117,8 @@ teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
 
 ## Juegos probados
 
-Probados en una laptop con CPU de 8 hilos y gráfica Intel Iris Xe (diciembre de 2026). En otro equipo
-el resultado puede cambiar, y que un juego funcione no garantiza que acepte la cuenta.
+Probados en una laptop con Intel i7-1185G7 y gráfica Iris Xe (diciembre de 2026). En otro equipo el
+rendimiento puede cambiar (ver Requisitos), y que un juego funcione no garantiza que acepte la cuenta.
 
 | Juego | Estado | Notas |
 |---|---|---|
@@ -142,11 +142,16 @@ anuncia Android puede no gustarle a un juego: el riesgo para la cuenta es tuyo.
   actual si hace falta. Si el kernel no lo admite, hace falta arrancar uno compatible.
 - La GPU:
   - **Intel:** probada (Iris Xe).
-  - **AMD:** Android arrancó con Radeon y `radeonsi` en una laptop Ryzen 5 7520U con CachyOS y GNOME.
-    La fluidez en Free Fire sigue en evaluación.
+  - **AMD:** probada en una laptop Ryzen 5 7520U (Radeon 610M) con CachyOS.
   - **NVIDIA con su driver propietario:** ZYKRO todavía no puede mostrar la imagen.
-- Internet y unos 8 GB libres para las herramientas, la compilación y Android. Android descarga
+- 8 GB de memoria o más. ZYKRO y las apps funcionan bien con 8 GB; los juegos pesados piden más
+  equipo (ver abajo).
+- Internet y unos 8 GB libres en el disco para las herramientas, la compilación y Android. Android descarga
   cerca de 1.1 GB la primera vez; las herramientas que falten se descargan aparte.
+
+**Juegos pesados como Free Fire:** dependen sobre todo del procesador, porque el juego se traduce de
+celular a la laptop. Medido en 720p: más de 100 FPS en una Intel i7-1185G7 con 32 GB, y menos de
+30 FPS en una Ryzen 5 7520U con 8 GB (BlueStacks rinde parecido en esa laptop).
 
 **El instalador prepara las dependencias:** compilador C, bibliotecas gráficas y de sonido, Rust
 1.95 o superior, Docker y las utilidades de ZYKRO. Configura los grupos `docker` e `input` y los
