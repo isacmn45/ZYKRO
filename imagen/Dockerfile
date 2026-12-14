@@ -12,6 +12,7 @@ COPY --from=redroid/redroid:13.0.0-latest /system/system_ext/etc/build.prop /tmp
 COPY --from=redroid/redroid:13.0.0-latest /system/product/etc/build.prop /tmp/props/product.prop
 COPY --from=redroid/redroid:13.0.0-latest /vendor/build.prop /tmp/props/vendor.prop
 COPY --from=redroid/redroid:13.0.0-latest /vendor/odm/etc/build.prop /tmp/props/odm.prop
+COPY --from=redroid/redroid:13.0.0-latest /vendor/lib64/hw/gralloc.gbm.so /tmp/gralloc.gbm.so
 COPY descargas/houdini13.zip descargas/gapps13.zip armar.sh /tmp/
 RUN sh /tmp/armar.sh
 

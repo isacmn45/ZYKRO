@@ -124,6 +124,7 @@ rendimiento puede cambiar (ver Requisitos), y que un juego funcione no garantiza
 |---|---|---|
 | Free Fire | Funciona | Campo de entrenamiento y partidas. En modo Battle Royale puede haber tirones. Con el teléfono «realme 14 5G» ofrece 120 FPS (ver abajo). |
 | My Boy! (emulador de Game Boy Advance) | Funciona | 60 FPS con sonido y con mando conectado. El juego en red por Wi-Fi no funciona: Android ve una conexión por cable. |
+| Among Us | Funciona | Antes dejaba la pantalla en negro: hacía caer el servicio de gráficos de Android. |
 | Call of Duty: Mobile | No compatible | Se cierra solo durante la presentación. |
 
 **Free Fire a 120 FPS:** en Configuración › Teléfono elige **realme 14 5G (RMX5070)** y en

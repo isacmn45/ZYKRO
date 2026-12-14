@@ -27,6 +27,15 @@ cp /tmp/h/etc/init/houdini.rc "$V/etc/init/houdini.rc"
 # en un bucle infinito (pantalla negra). El salto a ese error pasa a ser seis NOP.
 parchear "$S/lib64/libhoudini.so" $((0xe61d5)) 0f83680d0000 909090909090
 
+# El reservador de memoria de imágenes de redroid (gralloc.gbm): calcula los píxeles por fila dividiendo
+# entre los bytes por píxel de una lista fija de formatos; con uno que no conoce, divide entre cero y
+# cae el servicio de gráficos de Android (Among Us pidió el formato 0x37 y ZYKRO se quedó en negro,
+# 14 de diciembre de 2026). Ese caso pasa a usar 1, como ya hace con YV12: el «xor ecx,ecx» salta al
+# «mov ecx,1» de al lado.
+mkdir -p "$V/lib64/hw"
+cp /tmp/gralloc.gbm.so "$V/lib64/hw/gralloc.gbm.so"
+parchear "$V/lib64/hw/gralloc.gbm.so" $((0x57d2)) 31c9 ebf7
+
 # Google Play: solo lo necesario para iniciar sesión, instalar y actualizar apps. Sin el asistente de
 # configuración (frenaría el primer arranque), el buscador de Google ni sus otras apps.
 mkdir /tmp/g
