@@ -1483,7 +1483,7 @@ impl Editor {
                             estabilidad_al_subir(ui, r);
                         });
                         fila(ui, "Proteger el movimiento", |ui| {
-                            ui.checkbox(&mut r.proteger, "").on_hover_text("Evita que el juego tome el dedo de la cámara por el joystick y el personaje camine solo: vuelve a poner la cámara al empezar a moverte y cuando queda a la izquierda o fuera de la pantalla.");
+                            ui.checkbox(&mut r.proteger, "").on_hover_text("Si el dedo de la cámara sale de la pantalla por la izquierda (sin disparar), vuelve a empezar en su punto: el juego podría tomarlo por el joystick y el personaje caminaría solo.");
                         });
                         fila(ui, "Pantalla inteligente", |ui| {
                             ui.checkbox(&mut r.inteligente, "").on_hover_text("Pausa la puntería sola mientras el juego muestra un menú (la mochila, los ajustes, el mapa grande…) y la reanuda al volver al combate. Por ahora solo en Free Fire.");

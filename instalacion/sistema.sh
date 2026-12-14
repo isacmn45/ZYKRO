@@ -170,7 +170,8 @@ zykro_archivo_sistema() {
     if ! cat > "$zykro_archivo_tmp"; then
         rm -f "$zykro_archivo_tmp"; return 1
     fi
-    if ! cmp -s "$zykro_archivo_tmp" "$1"; then
+    # ZYKRO_RAIZ_SISTEMA: solo para las pruebas, que no deben compararse con los archivos de la laptop.
+    if ! cmp -s "$zykro_archivo_tmp" "${ZYKRO_RAIZ_SISTEMA:-}$1"; then
         if ! zykro_raiz install -Dm644 "$zykro_archivo_tmp" "$1"; then
             rm -f "$zykro_archivo_tmp"; return 1
         fi
@@ -195,6 +196,9 @@ zykro_permisos() {
 # Ratón y mandos para el grupo input; uinput para el mando virtual de ZYKRO.
 SUBSYSTEM=="input", KERNEL=="event*", GROUP="input", MODE="0660"
 SUBSYSTEM=="misc", KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
+# La pantalla táctil y el teclado virtuales son para Android: el escritorio no los usa.
+SUBSYSTEM=="input", ATTRS{name}=="ZYKRO Pantalla Tactil", ENV{LIBINPUT_IGNORE_DEVICE}="1"
+SUBSYSTEM=="input", ATTRS{name}=="ZYKRO Teclado Fisico", ENV{LIBINPUT_IGNORE_DEVICE}="1"
 FIN
     # Los modos de rendimiento cambian la GPU y el límite de energía sin pedir contraseña: se deja
     # aquí, una vez, al instalar.

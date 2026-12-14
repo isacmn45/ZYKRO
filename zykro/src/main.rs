@@ -31,6 +31,7 @@ mod ritmo;
 mod rueda;
 mod script;
 mod sensores;
+mod tactil;
 mod telefono;
 mod textura;
 mod video;
@@ -1152,6 +1153,7 @@ impl Zykro {
         let resolucion = cuadro.resolucion();
         let anterior = self.cuadro.as_ref().map(video::Cuadro::resolucion);
         if anterior != Some(resolucion) {
+            tactil::preparar(resolucion.0 as u16, resolucion.1 as u16);
             let control = {
                 let mut s = self.estado.lock().unwrap();
                 s.pantalla = Some(resolucion);
@@ -1783,6 +1785,7 @@ impl eframe::App for Zykro {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         ritmo::terminar();
         self.cerrar_menu();
+        tactil::cerrar();
         gamepad::limpiar_nodos();
         rendimiento::restaurar();
         if self.reabrir {

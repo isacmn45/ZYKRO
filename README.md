@@ -44,8 +44,12 @@ teclas y puntería con el mouse. Todo lo que hay entre la ventana y Android
   la puntería manda sobre la detección. Reconoce los iconos de saltar, agacharse y tumbarse del HUD
   de fábrica, en entrenamiento y en partida. Con los botones movidos a otro sitio, en vehículo o en
   paracaídas está sin probar; se puede desactivar en los ajustes de la puntería.
-- **Proteger el movimiento** (opcional, desactivado): vuelve a poner el dedo de la cámara cuando queda
-  donde el juego puede tomarlo por el joystick. En las pruebas hizo que la cámara se sintiera trabada.
+- **Puntería como BlueStacks:** los toques le llegan a Android por una **pantalla táctil virtual**, como
+  en BlueStacks, y el dedo de la cámara nunca se levanta al disparar: puede salir de la pantalla todo
+  lo que haga falta al subir la mira para el tiro a la cabeza, sin techo. El instalador deja el
+  permiso para que el escritorio de Linux no use esa pantalla; sin él, ZYKRO inyecta los toques.
+- **Proteger el movimiento** (activado): si el dedo de la cámara sale de la pantalla por la izquierda
+  sin disparar, vuelve a empezar en su punto, para que el juego no lo tome por el joystick.
 - **Sonido** de Android y micrófono de la laptop para el chat de voz. En Configuración › Dispositivos
   se elige la entrada o se desactiva. La laptop captura mientras Android usa el micrófono.
 - **Configuración por secciones**, solo con lo que de verdad funciona aquí:

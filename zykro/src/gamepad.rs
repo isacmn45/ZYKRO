@@ -568,7 +568,7 @@ fn escribir(archivo: &mut File, evento: &Evento) {
 }
 
 /// Crea dentro de Android el `/dev/input/eventN` del mando virtual; devuelve su nombre.
-fn crear_nodo(v: RawFd) -> Option<String> {
+pub(crate) fn crear_nodo(v: RawFd) -> Option<String> {
     let mut nombre = [0u8; 64];
     if ioctl(v, ui_get_sysname(nombre.len()), nombre.as_mut_ptr()) < 0 {
         return None;
@@ -591,7 +591,7 @@ fn crear_nodo(v: RawFd) -> Option<String> {
     None
 }
 
-fn borrar_nodo(nodo: &str) {
+pub(crate) fn borrar_nodo(nodo: &str) {
     android::shell(&format!("rm -f /dev/input/{nodo}"));
     recordar_nodo(nodo, false);
 }

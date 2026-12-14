@@ -88,7 +88,8 @@ class Instalador(unittest.TestCase):
                         CARGO_HOME=str(self.home / '.cargo'), MOCK_LOG=str(self.log),
                         MOCK_BIN=str(self.bin), MOCK_DISPATCH=str(self.dispatch),
                         MOCK_MODULE_STATE=str(self.base / 'modulo-instalado'),
-                        MOCK_RUST_STATE=str(self.base / 'rust-estable'))
+                        MOCK_RUST_STATE=str(self.base / 'rust-estable'),
+                        ZYKRO_RAIZ_SISTEMA=str(self.base / 'sistema'))
         self.env.pop('RUSTUP_TOOLCHAIN', None)
 
     def ejecutar(self, code, *, ok=True, cwd=RAIZ, **env):

@@ -60,6 +60,10 @@ impl Control {
         if crate::diagnostico::activo() && (accion != MOVER || crate::diagnostico::toca_anotar_movimiento(dedo)) {
             crate::diagnostico::anotar(format_args!("T {accion} {dedo} {x} {y}"));
         }
+        // Por la pantalla táctil virtual, como BlueStacks; si no sirve, se inyecta.
+        if crate::tactil::toque(accion, dedo, x, y, ancho, alto) {
+            return;
+        }
         let presion: u16 = if accion == SOLTAR { 0 } else { 0xFFFF };
         let mut m = Vec::with_capacity(32);
         m.push(0x02);
